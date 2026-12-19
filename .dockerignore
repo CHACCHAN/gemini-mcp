@@ -1,9 +1,7 @@
 # Exclude mounted projects, generated worker apps, runtime secrets/logs, and local files
 .git
 .gitignore
-mounts
-mcps
-runs
+data
 manager.env
 manager.env.*
 .env

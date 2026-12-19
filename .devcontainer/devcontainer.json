@@ -1,6 +1,6 @@
 {
   "name": "Gemini MCP Dev",
-  "dockerComposeFile": "compose.yaml",
+  "dockerComposeFile": ["../compose.yaml", "../compose.dev.yaml"],
   "service": "manager",
   "workspaceFolder": "/gemini-mcp",
   "shutdownAction": "stopCompose",

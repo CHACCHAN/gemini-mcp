@@ -1,13 +1,13 @@
 # gemini-mcp
 
 Gemini アプリのカスタムMCPから、ローカルのプロジェクトを操作する Desktop Commander を使うための基盤。
-manager コンテナが `mounts/` にマウントされたプロジェクトごとに子コンテナ（DooD）を起こし、
+manager コンテナが `data/mounts/` にマウントされたプロジェクトごとに非 root の子コンテナ（DooD）を起こし、
 プロジェクト単位でコンテナ隔離したまま MCP サーバーを外部公開する。
 
 ```
-Gemini ──https──▶ Cloudflare Tunnel / Tailscale ──▶ manager（パス振り分け）
+Gemini ──https──▶ Cloudflare Tunnel / Tailscale ──▶ manager（Host サブドメイン振り分け / パス切替可）
                                                           │
-                                            /<PJ>/* ──▶ 子コンテナ <PJ>
+                                     <PJ>.<host>/* ──▶ 子コンテナ <PJ>（非 root）
                                                           OAuth ゲート :8790
                                                             └─▶ SuperGateway :8791 ─stdio─▶ Desktop Commander
                                                                   （対象プロジェクトは /workspace）
@@ -17,13 +17,15 @@ Gemini ──https──▶ Cloudflare Tunnel / Tailscale ──▶ manager（�
 
 | パス | 役割 |
 | --- | --- |
-| `.devcontainer/` | 開発用（devcontainer 用 debian13） |
-| `prod/` | 本番用（debian:13-slim）。compose の構成は開発とほぼ同じ |
-| `manager/` | manager 本体（Node.js・依存なし）。`template/` は子コンテナアプリのひな形 |
-| `mounts/<PJ>/` | compose でマウントする対象プロジェクト（ここにある数だけ MCP が稼働する） |
-| `mcps/<PJ>/` | プロジェクトごとの MCP アプリ。子コンテナの `/app` にマウント。初回は自動生成後に自由編集 |
-| `runs/<PJ>/` | 永続状態（manager は消さない）: `setting.json`・`credentials.json`・`connect.yaml`・`tokens.json`・`YYYY-MM-DD-HH-MM.log` |
-| `manager.env` | トンネル設定（`manager.env.example` をコピー。gitignore 済み・開発/本番で共通） |
+| `compose.yaml` | 本番用 Compose 定義（manager を起動） |
+| `compose.dev.yaml` | 開発（devcontainer）用オーバーライド（`WORKER_PREFIX=gemini-mcp-worker-dev` 等） |
+| `.devcontainer/` | VS Code devcontainer 定義（`compose.yaml` + `compose.dev.yaml` を使用） |
+| `manager/` | manager 本体（`Dockerfile` + `src/`、Node.js・依存なし・`cloudflared`/`tailscale` 同梱） |
+| `worker/` | 子コンテナ用イメージ定義（`Dockerfile`・`start.sh`）と MCP アプリひな形（`template/`） |
+| `data/mounts/<PJ>/` | compose でマウントする対象プロジェクト（ここにある数だけ MCP が稼働する） |
+| `data/mcps/<PJ>/` | プロジェクトごとの MCP アプリ。子コンテナの `/app` にマウント。初回は `worker/template/` から自動生成後に自由編集 |
+| `data/runs/<PJ>/` | 永続状態（manager は消さない）: `setting.json`・`credentials.json`・`connect.yaml`・`tokens.json`・`YYYY-MM-DD-HH-MM.log` |
+| `manager.env` | manager 設定（`manager.env.example` をコピー。gitignore 済み・本番/開発で共通） |
 
 ## 使い方
 
@@ -31,59 +33,64 @@ Gemini ──https──▶ Cloudflare Tunnel / Tailscale ──▶ manager（�
 
 ```sh
 cp manager.env.example manager.env
-# 必要に応じて PUBLISH_MODE / PUBLIC_HOSTNAME / 各トークンを編集
+# 必要に応じて PUBLISH_MODE / ROUTING_MODE / PUBLIC_HOSTNAME / 各トークンを編集
 ```
 
-`PUBLISH_MODE=none`・`PUBLIC_HOSTNAME` 空（初期値）のままなら外部公開せず、`http://localhost:8080/<PJ>/mcp` のローカル確認構成で manager と子コンテナだけが動く。
+既定の `ROUTING_MODE=subdomain`・`PUBLISH_MODE=none`・`PUBLIC_HOSTNAME` 空のままなら外部公開せず、
+`http://<PJ>.localhost:8080/mcp` のローカル確認構成で manager と子コンテナだけが動く（ホストから接続する場合は `compose.yaml` の `ports: ["127.0.0.1:8080:8080"]` を有効化）。
 
-- **cloudflare**: `CLOUDFLARE_TUNNEL_TOKEN` と `PUBLIC_HOSTNAME` を設定。ダッシュボードの Public Hostname の Service は
-  `HTTP http://localhost:8080`（manager 内の `PROXY_PORT`）を向ける。URL は `https://<PUBLIC_HOSTNAME>/<PJ>/mcp`
-- **tailscale**: `TAILSCALE_AUTH_KEY` を設定。`TAILSCALE_FUNNEL=true` でインターネット公開、
-  false なら tailnet 内のみ。`PUBLIC_HOSTNAME` には `*.ts.net` の名前を指定する
-- **任意設定**: 子コンテナのリソース制限（`WORKER_MEMORY`・`WORKER_CPUS`・`WORKER_PIDS_LIMIT`）やスキャン間隔等は `manager.env.example` を参照
+- **cloudflare（推奨・`ROUTING_MODE=subdomain`）**: `CLOUDFLARE_TUNNEL_TOKEN` と `PUBLIC_HOSTNAME`（例: `mcp.example.com`）を設定。
+  ダッシュボードの Public Hostname にワイルドカード `*.mcp.example.com`、Service に `HTTP http://localhost:8080`（`PROXY_PORT`）を向ける。
+  URL は `https://<PJ>.mcp.example.com/mcp` となり、標準のルート `/.well-known/oauth-*` がそのまま使える。
+- **tailscale（`ROUTING_MODE=path` 推奨）**: `TAILSCALE_AUTH_KEY` と `PUBLIC_HOSTNAME`（`*.ts.net`）を設定し、
+  ワイルドカード DNS が使えないため `ROUTING_MODE=path`（URL: `https://<PUBLIC_HOSTNAME>/<PJ>/mcp`）を指定する。
+  `TAILSCALE_FUNNEL=true` でインターネット公開、false なら tailnet 内のみ。
+- **任意設定**: 子コンテナの Docker ソケット既定値（`WORKER_DOCKER_SOCK=true`）、実行 UID/GID（`WORKER_UID`/`WORKER_GID`）、
+  リソース制限（`WORKER_MEMORY`・`WORKER_CPUS`・`WORKER_PIDS_LIMIT`）等は `manager.env.example` を参照。
 
 ### 2. 対象プロジェクトをマウントする
 
-`.devcontainer/compose.yaml`（開発）または `prod/compose.yaml`（本番）の `volumes` に追加:
+`compose.yaml` の `volumes` に追加:
 
 ```yaml
-- /host/path/to/my-project:/gemini-mcp/mounts/my-project
+- /host/path/to/my-project:/gemini-mcp/data/mounts/my-project
 ```
 
-※ プロジェクト名に `healthz`・`tailscale` は使用不可（予約語）。また `${WORKER_PREFIX}-<PJ>` が 63 文字以内である必要がある。
+※ 既定の `ROUTING_MODE=subdomain` ではプロジェクト名は小文字の単一 DNS ラベル（`a-z`, `0-9`, `-` のみ、先頭・末尾は英数字）が必要。
+また `healthz`・`tailscale`・`www` は予約語のため使用不可、`${WORKER_PREFIX}-<PJ>` は 63 文字以内。
 
 ### 3. 起動する
 
 ```sh
 # 本番
-docker compose -f prod/compose.yaml up -d --build
+docker compose up -d --build
 
 # 開発（devcontainer）
-#   VS Code で「Reopen in Container」。devcontainer 中は command が上書きされるため
-#   manager は手動起動: sudo node manager/src/index.mjs
+#   VS Code で「Reopen in Container」。compose.dev.yaml が command を sleep infinity に
+#   上書きするため、開発中は manager を手動起動: sudo node manager/src/index.mjs
 ```
 
 初回起動時に自動で行われること:
 
-1. `runs/<PJ>/setting.json` を自動生成（OAuth パスワードも自動生成）
-2. `mcps/<PJ>/` を `manager/template/` から生成
-3. 既定の依存関係を事前インストールした worker イメージをビルド（定義変更時は自動再ビルド）し、子コンテナ `gemini-mcp-worker-<PJ>`（開発時は `WORKER_PREFIX=gemini-mcp-worker-dev` で分離）を起動
-4. `runs/<PJ>/connect.yaml`（Gemini 登録情報）とログファイルを出力
+1. `data/runs/<PJ>/setting.json` を自動生成（OAuth パスワード・`dockerSocket` 既定値を含む）
+2. `data/mcps/<PJ>/` を `worker/template/` から生成
+3. 既定の依存関係と開発 CLI（`docker`, `docker compose`, `git`, `curl`, `jq`, `rg`, `openssh-client` 等）を含む worker イメージをビルド（定義変更時は自動再ビルド）し、非 root（`--user`）で子コンテナ `gemini-mcp-worker-<PJ>`（開発時は `WORKER_PREFIX=gemini-mcp-worker-dev` で分離）を起動
+4. `data/runs/<PJ>/connect.yaml`（Gemini 登録情報）とログファイルを出力
 
 ### 4. Gemini に登録する
 
-`runs/<PJ>/connect.yaml` の `serverUrl`・`clientId`・`clientSecret` を Gemini のカスタムMCPに入力する。
+`data/runs/<PJ>/connect.yaml` の `serverUrl`・`clientId`・`clientSecret` を Gemini のカスタムMCPに入力する。
 認可画面が開いたら `password`（`setting.json` の値）を入力する。
 
 ## 運用
 
 | したいこと | 方法 |
 | --- | --- |
-| プロジェクトを追加 | compose の `volumes` に 1 行追記 → `docker compose up -d`（recreate） |
-| プロジェクトを外す | `runs/<PJ>/setting.json` を `enabled: false` にするか、mount を外す |
-| パスワードを変える | `runs/<PJ>/setting.json` の `password` を編集（子コンテナが自動で作り直される） |
-| MCP アプリをカスタマイズ | `mcps/<PJ>/` を編集 → `docker restart gemini-mcp-worker-<PJ>`（開発時は `gemini-mcp-worker-dev-<PJ>`） |
-| ログを見る | `runs/<PJ>/YYYY-MM-DD-HH-MM.log`（子コンテナ起動ごとに新規ファイル。Docker 側ログも `10m`×5 でローテーション） |
+| プロジェクトを追加 | `compose.yaml` の `volumes` に 1 行追記 → `docker compose up -d`（recreate） |
+| プロジェクトを外す | `data/runs/<PJ>/setting.json` を `enabled: false` にするか、mount を外す |
+| パスワード・設定を変える | `data/runs/<PJ>/setting.json`（`password` や `dockerSocket`）を編集（子コンテナが自動で作り直される） |
+| MCP アプリをカスタマイズ | `data/mcps/<PJ>/` を編集 → `docker restart gemini-mcp-worker-<PJ>`（開発時は `gemini-mcp-worker-dev-<PJ>`） |
+| ログを見る | `data/runs/<PJ>/YYYY-MM-DD-HH-MM.log`（子コンテナ起動ごとに新規ファイル。Docker 側ログも `10m`×5 でローテーション） |
 | ヘルス状態を見る | `docker ps`（本番 manager・子コンテナとも `/healthz` のヘルスチェックを設定済み） |
 | 構文チェック（開発時） | `npm --prefix manager run check` |
 | 全部停止 | `docker compose down`（manager が管理下の子コンテナもグレースフル停止する） |
@@ -92,18 +99,18 @@ manager のコード変更は bind mount なので `docker compose restart manag
 
 ## セキュリティ注意
 
-- `/var/run/docker.sock` のマウントは**ホストの root 相当**の権限を manager に与える。DooD の代償。
-- Desktop Commander はコンテナ内のファイル操作・コマンド実行が何でもできる。
-  `credentials.json`・`setting.json` はそのプロジェクトの全権限と同じ重みで扱うこと。
-- 本番 manager および子コンテナには `no-new-privileges:true` を付与済み。子コンテナ側 OAuth ゲートでは任意で `GDM_REQUIRE_PKCE`・`GDM_ALLOWED_REDIRECT_URIS` による厳格化も可能（詳細は `manager/template/README.md`）。
-- Tailscale 用の `NET_ADMIN` / `/dev/net/tun` は cloudflared / `none` のみで運用する場合や `/dev/net/tun` が無い環境では compose から削除・コメントアウトしてよい。
-- manager・子コンテナは root で動く（docker.sock 操作のため）。編集作業は devcontainer の `vscode` ユーザーで行う。
+- **Docker ソケット（DooD）**: manager への `/var/run/docker.sock` マウントは**ホストの root 相当**の権限を与える。
+  子コンテナにも既定（`WORKER_DOCKER_SOCK=true`）で `docker.sock` をマウントしているため、子コンテナから Docker 操作が可能なプロジェクトは同様にホスト相当の Docker 権限を持つ。不要なプロジェクトは `data/runs/<PJ>/setting.json` の `dockerSocket: false`（または全体で `WORKER_DOCKER_SOCK=false`）で無効化すること。
+- **非 root 子コンテナ**: 子コンテナはイメージ既定の `worker`（1000:1000）または `WORKER_UID`/`WORKER_GID`・ホスト所有者に基づく非 root UID（UID 0 は拒否）と `no-new-privileges:true` で起動する。
+- **Desktop Commander の権限**: 子コンテナ内のファイル操作・コマンド実行が何でもできる。`credentials.json`・`setting.json` はそのプロジェクトの全権限と同じ重みで扱うこと。
+  子コンテナ側 OAuth ゲートでは任意で `GDM_REQUIRE_PKCE`・`GDM_ALLOWED_REDIRECT_URIS` による厳格化も可能（詳細は `worker/template/README.md`）。
+- Tailscale 用の `NET_ADMIN` / `/dev/net/tun` は cloudflared / `none` のみで運用する場合や `/dev/net/tun` が無い環境では `compose.yaml` から削除・コメントアウトしてよい。
+- manager は `docker.sock` 操作のため root で動く。開発時の編集作業は devcontainer の `vscode` ユーザーで行う。
 
 ## 既知の制限・確認事項
 
-- パス形式の URL（`https://<host>/<PJ>/mcp`）では OAuth の well-known discovery が
-  RFC 9728 / RFC 8414 のパス挿入形式（`/.well-known/oauth-protected-resource/<PJ>/mcp` など）になる。
-  Gemini 側がこの形式に対応しているかは実機で確認すること（未対応ならホスト名方式への変更を検討）
+- **子コンテナ内からの `docker compose`（DooD bind mount）**: 子コンテナ内でホストの `docker.sock` 経由で `docker compose` 等を実行する場合、bind mount のソースパスはホスト側 Docker デーモン基準で解決されるため、`/workspace` 相対の bind mount を使うプロジェクトではホスト側パスとの差異に注意すること。
+- **`ROUTING_MODE=path` の OAuth discovery**: パス方式では RFC 9728 / RFC 8414 のパス挿入形式（`/.well-known/oauth-protected-resource/<PJ>/mcp`）になる。クライアント互換性を重視する場合は既定の `ROUTING_MODE=subdomain` を推奨。
 - 既定テンプレートの依存関係（SuperGateway / Desktop Commander）は worker イメージに事前インストール済みのため初回起動は高速。
-  `mcps/<PJ>/package.json` をカスタマイズした場合のみ、起動時に `mcps/<PJ>/node_modules` へ自動インストールされる
-- Cloudflare API によるトンネル+DNS の自動作成など「API を設定するだけ」の自動セットアップは今後の拡張
+  `data/mcps/<PJ>/package.json` をカスタマイズした場合のみ、起動時に `data/mcps/<PJ>/node_modules` へ自動インストールされる。
+- Cloudflare API によるトンネル+DNS の自動作成など「API を設定するだけ」の自動セットアップは今後の拡張。

@@ -6,6 +6,9 @@ import {
 import { join, resolve, sep } from 'node:path';
 import { config, isValidProjectName, publicBaseFor } from './config.mjs';
 
+const DEFAULT_WORKER_UID = 1000;
+const DEFAULT_WORKER_GID = 1000;
+
 function assertSafeChild(parentDir, name) {
   if (!isValidProjectName(name)) {
     throw new Error(`不正なプロジェクト名です: ${name}`);
@@ -34,27 +37,9 @@ function readJsonStrict(p) {
   return parsed;
 }
 
-// 0o600 + 所有者変更を一時ファイルで完了させてから rename で原子的に差し替える
-function writeFileAtomic(targetPath, content, refDir, mode = 0o600) {
-  const tmp = `${targetPath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  try {
-    writeFileSync(tmp, content, { mode });
-    chmodSync(tmp, mode);
-    chownToDirOwner(tmp, refDir);
-    renameSync(tmp, targetPath);
-  } catch (e) {
-    try { rmSync(tmp, { force: true }); } catch { /* ignore */ }
-    throw e;
-  }
-}
-
-const writeJsonAtomic = (p, obj, refDir) => {
-  writeFileAtomic(p, JSON.stringify(obj, null, 2) + '\n', refDir, 0o600);
-};
-
-function sanitizeDisplayName(val, fallback) {
-  const clean = String(val ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
-  return clean || fallback;
+export function chownToOwner(p, owner) {
+  if (!owner || typeof owner.uid !== 'number' || typeof owner.gid !== 'number') return;
+  try { chownSync(p, owner.uid, owner.gid); } catch { /* best effort */ }
 }
 
 // manager は root で動くため、bind mount 先に作るファイルは「ホスト側が所有する
@@ -65,11 +50,34 @@ export function chownToDirOwner(p, refDir) {
   try { chownSync(p, st.uid, st.gid); } catch { /* best effort */ }
 }
 
-function chownRecursive(p, refDir) {
-  let st;
-  try { st = statSync(refDir); } catch { return; }
+// 非 root worker コンテナの実行 UID/GID を決定する（絶対に uid=0 にしない）
+export function resolveWorkerOwner(refDirs = [config.runsDir, config.rootDir]) {
+  const dirs = Array.isArray(refDirs) ? refDirs : [refDirs];
+  let hostUid = null;
+  let hostGid = null;
+  for (const dir of dirs) {
+    if (!dir) continue;
+    try {
+      const st = statSync(dir);
+      if (st.uid > 0) {
+        hostUid = st.uid;
+        hostGid = st.gid > 0 ? st.gid : DEFAULT_WORKER_GID;
+        break;
+      }
+    } catch { /* try next */ }
+  }
+  const uid = (config.workerUid != null && config.workerUid > 0)
+    ? config.workerUid
+    : (hostUid ?? DEFAULT_WORKER_UID);
+  const gid = (config.workerGid != null && config.workerGid > 0)
+    ? config.workerGid
+    : (hostGid ?? DEFAULT_WORKER_GID);
+  return { uid, gid };
+}
+
+function chownRecursiveOwner(p, owner) {
   const walk = (target) => {
-    try { chownSync(target, st.uid, st.gid); } catch { /* best effort */ }
+    chownToOwner(target, owner);
     let entries = [];
     try { entries = readdirSync(target, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
@@ -78,14 +86,37 @@ function chownRecursive(p, refDir) {
       if (e.isDirectory()) {
         walk(full);
       } else {
-        try { chownSync(full, st.uid, st.gid); } catch { /* best effort */ }
+        chownToOwner(full, owner);
       }
     }
   };
   walk(p);
 }
 
-// mounts/ 直下のディレクトリ＝対象プロジェクト候補（ドットファイル・予約名・不正名は除外）
+// 0o600 + 所有者変更を一時ファイルで完了させてから rename で原子的に差し替える
+function writeFileAtomic(targetPath, content, owner, mode = 0o600) {
+  const tmp = `${targetPath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmp, content, { mode });
+    chmodSync(tmp, mode);
+    chownToOwner(tmp, owner);
+    renameSync(tmp, targetPath);
+  } catch (e) {
+    try { rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    throw e;
+  }
+}
+
+const writeJsonAtomic = (p, obj, owner) => {
+  writeFileAtomic(p, JSON.stringify(obj, null, 2) + '\n', owner, 0o600);
+};
+
+function sanitizeDisplayName(val, fallback) {
+  const clean = String(val ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+  return clean || fallback;
+}
+
+// data/mounts/ 直下のディレクトリ＝対象プロジェクト候補（ドットファイル・予約名・不正名は除外）
 export function listProjects() {
   let entries = [];
   try { entries = readdirSync(config.mountsDir, { withFileTypes: true }); } catch { return []; }
@@ -97,12 +128,14 @@ export function listProjects() {
 
 // プロジェクトの設定一式を保証する（無ければ自動生成）
 export function ensureProject(name) {
+  const mountDir = assertSafeChild(config.mountsDir, name);
   const runDir = assertSafeChild(config.runsDir, name);
   const mcpDir = assertSafeChild(config.mcpsDir, name);
+  const owner = resolveWorkerOwner([mountDir, config.runsDir, config.rootDir]);
 
   mkdirSync(runDir, { recursive: true, mode: 0o700 });
   try { chmodSync(runDir, 0o700); } catch { /* best effort */ }
-  chownToDirOwner(runDir, config.runsDir);
+  chownToOwner(runDir, owner);
 
   // setting.json: ユーザーが編集する設定。初回（ENOENT）のみ manager が自動生成する
   const settingPath = join(runDir, 'setting.json');
@@ -112,22 +145,24 @@ export function ensureProject(name) {
       displayName: name,
       password: randomBytes(18).toString('base64url'),
       enabled: true,
+      dockerSocket: config.workerDockerSock,
     };
-    writeJsonAtomic(settingPath, setting, config.runsDir);
-    console.log(`[settings] ${name}: runs/${name}/setting.json を自動生成しました`);
+    writeJsonAtomic(settingPath, setting, owner);
+    console.log(`[settings] ${name}: data/runs/${name}/setting.json を自動生成しました`);
   } else {
     let dirty = false;
     if (typeof setting.enabled !== 'boolean') setting.enabled = true;
+    if (typeof setting.dockerSocket !== 'boolean') setting.dockerSocket = config.workerDockerSock;
     setting.displayName = sanitizeDisplayName(setting.displayName, name);
     if (typeof setting.password !== 'string' || !setting.password) {
       setting.password = randomBytes(18).toString('base64url');
       dirty = true;
     }
     if (dirty) {
-      writeJsonAtomic(settingPath, setting, config.runsDir);
+      writeJsonAtomic(settingPath, setting, owner);
     } else {
       try { chmodSync(settingPath, 0o600); } catch { /* best effort */ }
-      chownToDirOwner(settingPath, config.runsDir);
+      chownToOwner(settingPath, owner);
     }
   }
 
@@ -144,39 +179,45 @@ export function ensureProject(name) {
     || prev.clientSecret !== credentials.clientSecret
     || prev.password !== credentials.password;
   if (credsChanged) {
-    writeJsonAtomic(credPath, credentials, config.runsDir);
+    writeJsonAtomic(credPath, credentials, owner);
   } else {
     try { chmodSync(credPath, 0o600); } catch { /* best effort */ }
-    chownToDirOwner(credPath, config.runsDir);
+    chownToOwner(credPath, owner);
   }
 
-  // mcps/<PJ>/: 子コンテナの /app。初回のみテンプレートから原子的に生成し、以後はユーザーが編集する
+  // data/mcps/<PJ>/: 子コンテナの /app。初回のみテンプレートから原子的に生成し、以後はユーザーが編集する
   if (!existsSync(mcpDir)) {
     const tmpMcpDir = join(config.mcpsDir, `.tmp-${name}-${process.pid}-${randomBytes(4).toString('hex')}`);
     try {
       cpSync(config.templateDir, tmpMcpDir, { recursive: true });
-      chownRecursive(tmpMcpDir, config.mcpsDir);
+      chownRecursiveOwner(tmpMcpDir, owner);
       renameSync(tmpMcpDir, mcpDir);
-      console.log(`[settings] ${name}: mcps/${name} をテンプレートから生成しました`);
+      console.log(`[settings] ${name}: data/mcps/${name} をテンプレートから生成しました`);
     } catch (e) {
       try { rmSync(tmpMcpDir, { recursive: true, force: true }); } catch { /* ignore */ }
       throw e;
     }
+  } else {
+    chownToOwner(mcpDir, owner);
   }
 
-  return { name, setting, credentials, runDir, mcpDir };
+  return { name, setting, credentials, runDir, mcpDir, owner };
 }
 
 // 子コンテナの作り直し判定に使うハッシュ（設定・公開URL・実行環境が変わったら再作成）
-export function configHash(name, setting, credentials) {
+export function configHash(name, setting, credentials, owner) {
+  const effectiveOwner = owner || resolveWorkerOwner([config.runsDir, config.rootDir]);
   return createHash('sha256')
     .update(JSON.stringify({
       displayName: setting.displayName,
       enabled: setting.enabled,
+      dockerSocket: Boolean(setting.dockerSocket),
       clientId: credentials.clientId,
       clientSecret: credentials.clientSecret,
       password: credentials.password,
+      routingMode: config.routingMode,
       publicBase: publicBaseFor(name),
+      workerOwner: `${effectiveOwner.uid}:${effectiveOwner.gid}`,
       workerPort: config.workerPort,
       workerImage: config.workerImage,
       tz: process.env.TZ || '',
@@ -191,8 +232,9 @@ export function configHash(name, setting, credentials) {
 const yamlQuote = (s) => JSON.stringify(String(s));
 
 // Gemini カスタムMCP への登録情報
-export function writeConnectYaml(name, setting, credentials) {
+export function writeConnectYaml(name, setting, credentials, owner) {
   const runDir = assertSafeChild(config.runsDir, name);
+  const effectiveOwner = owner || resolveWorkerOwner([config.runsDir, config.rootDir]);
   const publicBase = publicBaseFor(name);
   const body = [
     '# Gemini カスタムMCP 登録情報（manager が自動生成。手編集しないでください）',
@@ -207,10 +249,10 @@ export function writeConnectYaml(name, setting, credentials) {
   let prev = null;
   try { prev = readFileSync(p, 'utf8'); } catch { /* new file */ }
   if (prev !== body) {
-    writeFileAtomic(p, body, config.runsDir, 0o600);
-    console.log(`[settings] ${name}: runs/${name}/connect.yaml を更新しました`);
+    writeFileAtomic(p, body, effectiveOwner, 0o600);
+    console.log(`[settings] ${name}: data/runs/${name}/connect.yaml を更新しました`);
   } else {
     try { chmodSync(p, 0o600); } catch { /* best effort */ }
-    chownToDirOwner(p, config.runsDir);
+    chownToOwner(p, effectiveOwner);
   }
 }

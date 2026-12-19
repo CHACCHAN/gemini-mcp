@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "mcps/<PJ>/ に配置される子コンテナ側 MCP アプリ（Desktop Commander + SuperGateway + OAuth ゲート）",
+  "description": "data/mcps/<PJ>/ に配置される子コンテナ側 MCP アプリ（Desktop Commander + SuperGateway + OAuth ゲート）",
   "dependencies": {
     "@wonderwhy-er/desktop-commander": "^0.3.7",
     "supergateway": "^4.5.0"

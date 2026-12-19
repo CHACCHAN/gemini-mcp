@@ -1,8 +1,8 @@
 services:
   manager:
     build:
-      context: ..
-      dockerfile: prod/Dockerfile
+      context: .
+      dockerfile: manager/Dockerfile
     container_name: gemini-mcp-manager
     init: true
     restart: unless-stopped
@@ -10,14 +10,14 @@ services:
     security_opt:
       - no-new-privileges:true
     env_file:
-      - path: ../manager.env
+      - path: ./manager.env
         required: false
     volumes:
-      - ..:/gemini-mcp
+      - .:/gemini-mcp
       # DooD: manager がホストの Docker デーモンに子コンテナを作成する
       - /var/run/docker.sock:/var/run/docker.sock
       # 対象プロジェクトをここに追加する（例）:
-      # - /host/path/to/my-project:/gemini-mcp/mounts/my-project
+      # - /host/path/to/my-project:/gemini-mcp/data/mounts/my-project
     # Tailscale を使う場合に必要（cloudflared / none のみ、または /dev/net/tun が無い環境では削除・コメントアウト可）
     cap_add:
       - NET_ADMIN

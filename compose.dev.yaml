@@ -1,0 +1,21 @@
+# 開発（devcontainer）用オーバーライド:
+#   docker compose -f compose.yaml -f compose.dev.yaml ...
+services:
+  manager:
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    container_name: gemini-mcp-manager-dev
+    # devcontainer では vscode ユーザーが sudo で manager を起動するため no-new-privileges を外す
+    security_opt: !reset []
+    environment:
+      # 同一 Docker ホスト上で本番（gemini-mcp-worker）と子コンテナを分離する
+      WORKER_PREFIX: gemini-mcp-worker-dev
+    healthcheck:
+      disable: true
+    # devcontainer 起動中は待機させ、開発中は manager を手動起動する:
+    #   sudo node manager/src/index.mjs
+    command: sleep infinity
+networks:
+  default:
+    name: gemini-mcp-net-dev

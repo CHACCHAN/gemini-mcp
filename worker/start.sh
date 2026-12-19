@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# 子コンテナ（worker）のエントリポイント。
-# /app は mcps/<PJ> の bind mount、/workspace は対象プロジェクト、/data は runs/<PJ>。
+# 子コンテナ（worker）のエントリポイント（非 root 実行前提）。
+# /app は data/mcps/<PJ> の bind mount、/workspace は対象プロジェクト、/data は data/runs/<PJ>。
 set -euo pipefail
+
+# 任意のホスト UID（--user）で起動された場合でも HOME が書き込み可能になるよう保証する
+if [[ -z "${HOME:-}" || ! -d "${HOME}" || ! -w "${HOME}" ]]; then
+  export HOME="/tmp/worker-home"
+  mkdir -p "${HOME}"
+fi
+export npm_config_cache="${npm_config_cache:-/tmp/.npm}"
 
 APP_DIR="/app"
 PREINSTALLED_PKG="/opt/worker/package.json"
@@ -22,15 +29,6 @@ if [[ -f "${APP_DIR}/package.json" ]]; then
       )
       mkdir -p "${APP_DIR}/node_modules"
       printf '%s\n' "${pkg_sha}" > "${stamp_file}"
-
-      # root でインストールされるため、ホスト側の所有者（/app の所有者）に合わせる
-      owner="$(stat -c '%u:%g' "${APP_DIR}" 2>/dev/null || true)"
-      if [[ "${owner}" =~ ^[0-9]+:[0-9]+$ && "${owner}" != "0:0" ]]; then
-        chown -R "${owner}" "${APP_DIR}/node_modules" 2>/dev/null || true
-        if [[ -f "${APP_DIR}/package-lock.json" ]]; then
-          chown "${owner}" "${APP_DIR}/package-lock.json" 2>/dev/null || true
-        fi
-      fi
     fi
   fi
 fi

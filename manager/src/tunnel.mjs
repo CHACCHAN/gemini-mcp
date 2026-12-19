@@ -134,7 +134,10 @@ function startCloudflare({ runOnce, loop }) {
     console.log('[tunnel:cloudflare] CLOUDFLARE_TUNNEL_TOKEN が未設定です（manager.env を参照）');
     return;
   }
-  console.log(`[tunnel:cloudflare] 起動します。ダッシュボードの Public Hostname の Service は "HTTP http://localhost:${config.proxyPort}" を向けてください`);
+  const hostHint = config.routingMode === 'subdomain'
+    ? `Public Hostname に "*.${config.publicHostname || 'mcp.example.com'}"、`
+    : 'Public Hostname の ';
+  console.log(`[tunnel:cloudflare] 起動します。ダッシュボードの ${hostHint}Service に "HTTP http://localhost:${config.proxyPort}" を向けてください`);
   loop('cloudflare', () => runOnce('cloudflared', ['tunnel', '--no-autoupdate', 'run'], {
     env: sanitizedEnv({ TUNNEL_TOKEN: config.cloudflareToken }),
   }));
@@ -200,7 +203,7 @@ function startTailscale({ runOnce, loop }, signal) {
         { env: sanitizedEnv() },
       );
       if (serveRes.code === 0) {
-        console.log(`[tunnel:tailscale] ${config.tailscaleFunnel ? 'funnel' : 'serve'} を設定しました（PUBLIC_HOSTNAME に *.ts.net の名前を設定してください）`);
+        console.log(`[tunnel:tailscale] ${config.tailscaleFunnel ? 'funnel' : 'serve'} を設定しました（PUBLIC_HOSTNAME に *.ts.net、ROUTING_MODE=path の設定を推奨します）`);
         return; // 設定は tailscaled 側に保持される
       }
       retryDelayMs = Math.min(30_000, retryDelayMs * 2);

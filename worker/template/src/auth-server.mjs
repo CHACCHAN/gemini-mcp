@@ -1,8 +1,9 @@
 // OAuth 2.1 gate in front of SuperGateway, for Gemini Custom MCP.
-// gemini-dc-mcp (lib/auth-server.mjs) から流用し、manager のパスベース公開に対応させたもの:
-//   - GDM_PUBLIC_URL で公開 base URL（パス含む、例 https://mcp.example.com/my-project）を固定する
+// gemini-dc-mcp (lib/auth-server.mjs) から流用し、manager のサブドメイン公開（デフォルト）
+// およびパスベース公開（フォールバック）の両方に対応させたもの:
+//   - GDM_PUBLIC_URL で公開 base URL（例: https://<PJ>.mcp.example.com または https://mcp.example.com/<PJ>）を固定する
 //   - GDM_LISTEN_HOST で待ち受けアドレスを変えられる（子コンテナでは 0.0.0.0）
-//   - well-known の URL は RFC 9728 のパス挿入形式で組み立てる
+//   - well-known の URL は RFC 9728 のパス挿入形式で組み立てる（空パス時は /.well-known/oauth-protected-resource/mcp）
 //
 // - Authorization server: authorization code + PKCE (S256), refresh tokens with
 //   rotation, token revocation (RFC 7009), confidential client (client_secret_basic / client_secret_post).
@@ -216,9 +217,12 @@ function saveStore() {
   const tmp = `${TOKENS_FILE}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     writeFileSync(tmp, JSON.stringify(store) + '\n', { mode: 0o600 });
-    chmodSync(tmp, 0o600);
-    // The worker may run as root; match host-side owner BEFORE atomic rename.
-    try { const st = statSync(DATA_DIR); chownSync(tmp, st.uid, st.gid); } catch { /* best effort */ }
+    try { chmodSync(tmp, 0o600); } catch { /* best effort on non-POSIX mounts */ }
+    // When running as root, match host-side owner BEFORE atomic rename.
+    // Under non-root execution (default), skip chown to avoid unnecessary EPERM.
+    if (typeof process.getuid === 'function' && process.getuid() === 0) {
+      try { const st = statSync(DATA_DIR); chownSync(tmp, st.uid, st.gid); } catch { /* best effort */ }
+    }
     renameSync(tmp, TOKENS_FILE);
   } catch (e) {
     try { unlinkSync(tmp); } catch { /* best effort */ }
@@ -449,7 +453,11 @@ function redirectUriProblem(uri) {
   if (ALLOWED_REDIRECTS.length) {
     return ALLOWED_REDIRECTS.includes(uri) ? null : 'redirect_uri is not in allowedRedirectUris';
   }
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+  const host = u.hostname.toLowerCase();
+  const loopback = host === 'localhost'
+    || (host.endsWith('.localhost') && !host.includes('..'))
+    || host === '127.0.0.1'
+    || host === '[::1]';
   if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback)) return 'redirect_uri must use https';
   return null;
 }

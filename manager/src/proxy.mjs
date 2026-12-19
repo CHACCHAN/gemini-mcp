@@ -15,6 +15,17 @@ function normalizeIp(ip) {
   return raw.startsWith('::ffff:') ? raw.slice(7) : raw;
 }
 
+function stripPort(hostHeader) {
+  const h = String(hostHeader || '').trim().toLowerCase();
+  if (!h) return '';
+  if (h.startsWith('[')) {
+    const end = h.indexOf(']');
+    return end >= 0 ? h.slice(0, end + 1) : h;
+  }
+  const colon = h.indexOf(':');
+  return colon >= 0 ? h.slice(0, colon) : h;
+}
+
 function connectionHeaders(connValue) {
   const extra = new Set();
   if (!connValue) return extra;
@@ -44,10 +55,41 @@ function resolveProto(req) {
   return 'http';
 }
 
-// パスベースのリバースプロキシ。
-//   /<PJ>[/<rest>]                    → 子コンテナ <PJ> の /<rest>
-//   /.well-known/<name>/<PJ>[/<rest>] → 子コンテナ <PJ> の /.well-known/<name>[/<rest>]
-//                                     （RFC 8414 / RFC 9728 のパス挿入形式）
+function resolveRoute(req, url, workers) {
+  if (config.routingMode === 'subdomain') {
+    const baseHost = stripPort(config.publicHostname) || 'localhost';
+    const reqHost = stripPort(req.headers.host);
+    const suffix = `.${baseHost}`;
+    if (reqHost.endsWith(suffix)) {
+      const sub = reqHost.slice(0, -suffix.length);
+      if (sub && !sub.includes('.') && workers.has(sub)) {
+        return { project: sub, childPath: url.pathname };
+      }
+    }
+    if (url.pathname === '/healthz') return { healthz: true };
+    return null;
+  }
+
+  if (url.pathname === '/healthz') return { healthz: true };
+
+  const wkMatch = WELL_KNOWN_RE.exec(url.pathname);
+  if (wkMatch && workers.has(wkMatch[2])) {
+    return { project: wkMatch[2], childPath: `/${wkMatch[1]}${wkMatch[3] || ''}` };
+  }
+  const pjMatch = PROJECT_RE.exec(url.pathname);
+  if (pjMatch && workers.has(pjMatch[1])) {
+    return { project: pjMatch[1], childPath: pjMatch[2] || '/' };
+  }
+  return null;
+}
+
+// リバースプロキシ。
+//   subdomain モード（既定）:
+//     Host: <PJ>.<PUBLIC_HOSTNAME|localhost> → 子コンテナ <PJ> へパスそのまま転送
+//     非マッチ Host の /healthz              → manager ヘルスチェック
+//   path モード（Tailscale 等のフォールバック）:
+//     /<PJ>[/<rest>]                    → 子コンテナ <PJ> の /<rest>
+//     /.well-known/<name>/<PJ>[/<rest>] → 子コンテナ <PJ> の /.well-known/<name>[/<rest>]
 // state.workers: Map<project, containerName>（reconcile ごとに差し替えられる）
 export function createProxy(state) {
   const agent = new http.Agent({
@@ -84,33 +126,20 @@ export function createProxy(state) {
       return;
     }
 
-    if (url.pathname === '/healthz') {
+    const route = resolveRoute(req, url, state.workers);
+    if (route?.healthz) {
       res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
       res.end('ok');
       return;
     }
 
-    let project = null;
-    let childPath = null;
-
-    const wkMatch = WELL_KNOWN_RE.exec(url.pathname);
-    if (wkMatch && state.workers.has(wkMatch[2])) {
-      project = wkMatch[2];
-      childPath = `/${wkMatch[1]}${wkMatch[3] || ''}`;
-    } else {
-      const pjMatch = PROJECT_RE.exec(url.pathname);
-      if (pjMatch && state.workers.has(pjMatch[1])) {
-        project = pjMatch[1];
-        childPath = pjMatch[2] || '/';
-      }
-    }
-
-    if (!project) {
+    if (!route?.project) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('not found: no such project');
       return;
     }
 
+    const { project, childPath } = route;
     const container = state.workers.get(project);
     const reqDrop = connectionHeaders(req.headers.connection);
     const headers = {};

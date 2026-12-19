@@ -24,12 +24,13 @@ function stopLogStream(name) {
 }
 
 // tailAll: 起動直後なら全ログ、稼働中コンテナへの後付けなら --tail 0（重複を避ける）
-function ensureLogStream(name, container, startedAt, tailAll) {
+function ensureLogStream(name, container, startedAt, tailAll, owner) {
   const existing = logStreams.get(name);
   if (existing && existing.isAlive() && existing.container === container) return;
   stopLogStream(name);
   const s = streamWorkerLogs(container, join(config.runsDir, name), startedAt, {
     tailAll,
+    owner,
     onClose: () => {
       if (logStreams.get(name) === s) logStreams.delete(name);
     },
@@ -83,8 +84,8 @@ async function doReconcile() {
       continue;
     }
     if (!info.setting.enabled) continue;
-    writeConnectYaml(name, info.setting, info.credentials);
-    desired.set(name, { info, hash: configHash(name, info.setting, info.credentials) });
+    writeConnectYaml(name, info.setting, info.credentials, info.owner);
+    desired.set(name, { info, hash: configHash(name, info.setting, info.credentials, info.owner) });
   }
 
   // プロジェクトごとに既存コンテナを集約し、重複コンテナがあれば余剰を停止する
@@ -160,12 +161,12 @@ async function doReconcile() {
       if (m && m.configHash === d.hash) {
         if (!m.running) {
           const startedAt = await startStoppedWorker(m.container);
-          ensureLogStream(name, m.container, startedAt, true);
+          ensureLogStream(name, m.container, startedAt, true, d.info.owner);
         } else {
           const existing = logStreams.get(name);
           if (!existing || !existing.isAlive() || existing.container !== m.container) {
             const info = await inspectWorker(m.container);
-            ensureLogStream(name, m.container, info.startedAt, false);
+            ensureLogStream(name, m.container, info.startedAt, false, d.info.owner);
           }
         }
         nextWorkers.set(name, m.container);
@@ -179,9 +180,13 @@ async function doReconcile() {
           await stopWorker(m.container);
           stopLogStream(name);
         }
-        const started = await startWorker(name, { setting: d.info.setting, hash: d.hash });
+        const started = await startWorker(name, {
+          setting: d.info.setting,
+          hash: d.hash,
+          owner: d.info.owner,
+        });
         log(`[reconcile] ${name}: 子コンテナ ${started.container} を起動しました`);
-        ensureLogStream(name, started.container, started.startedAt, true);
+        ensureLogStream(name, started.container, started.startedAt, true, d.info.owner);
         nextWorkers.set(name, started.container);
       }
     } catch (e) {
@@ -192,7 +197,7 @@ async function doReconcile() {
 }
 
 async function main() {
-  for (const dir of [config.mountsDir, config.mcpsDir, config.runsDir]) {
+  for (const dir of [config.dataDir, config.mountsDir, config.mcpsDir, config.runsDir]) {
     mkdirSync(dir, { recursive: true });
     chownToDirOwner(dir, config.rootDir);
   }
@@ -203,7 +208,7 @@ async function main() {
     process.exit(1);
   });
   proxy.listen(config.proxyPort, '0.0.0.0', () => {
-    log(`manager proxy listening on 0.0.0.0:${config.proxyPort}`);
+    log(`manager proxy listening on 0.0.0.0:${config.proxyPort} (routing=${config.routingMode})`);
   });
 
   await ensureWorkerImage().catch((e) => log(`[manager] worker image: ${e.message}`));
@@ -211,7 +216,7 @@ async function main() {
   const intervalTimer = setInterval(reconcile, config.scanIntervalMs);
   intervalTimer.unref();
 
-  // mounts/ と runs/（setting.json / credentials.json の編集）を監視して即座に反映する
+  // data/mounts/ と data/runs/（setting.json / credentials.json の編集）を監視して即座に反映する
   let watchTimer = null;
   const scheduleReconcile = () => {
     if (shuttingDown) return;

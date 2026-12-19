@@ -3,12 +3,12 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "gemini-mcp manager: mounts/ を監視し、プロジェクトごとに子コンテナ（MCP サーバー）を DooD で起動・公開する",
+  "description": "gemini-mcp manager: data/mounts/ を監視し、プロジェクトごとに子コンテナ（MCP サーバー）を DooD で起動・公開する",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "start": "node src/index.mjs",
-    "check": "node --check src/config.mjs src/settings.mjs src/docker.mjs src/proxy.mjs src/tunnel.mjs src/index.mjs"
+    "check": "for f in src/*.mjs; do node --check \"$f\" || exit 1; done"
   }
 }

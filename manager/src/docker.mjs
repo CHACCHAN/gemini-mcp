@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { chmodSync, createWriteStream, readFileSync } from 'node:fs';
+import { chmodSync, createWriteStream, readFileSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { config, publicBaseFor } from './config.mjs';
-import { chownToDirOwner } from './settings.mjs';
+import { chownToOwner, resolveWorkerOwner } from './settings.mjs';
 
 const MAX_BUFFER = 64 * 1024 * 1024;
+const DOCKER_SOCK_PATH = '/var/run/docker.sock';
 const WORKER_BUILD_FILES = [
-  'worker.Dockerfile',
-  join('worker', 'start.sh'),
+  'Dockerfile',
+  'start.sh',
   join('template', 'package.json'),
 ];
 
@@ -89,7 +90,7 @@ export function workerBuildHash() {
     hash.update(rel);
     hash.update('\0');
     try {
-      hash.update(readFileSync(join(config.managerDir, rel)));
+      hash.update(readFileSync(join(config.workerDir, rel)));
     } catch {
       hash.update('__missing__');
     }
@@ -120,8 +121,8 @@ export async function ensureWorkerImage() {
         'build',
         '--label', `gemini-mcp.worker-build-hash=${expectedHash}`,
         '-t', config.workerImage,
-        '-f', join(config.managerDir, 'worker.Dockerfile'),
-        config.managerDir,
+        '-f', join(config.workerDir, 'Dockerfile'),
+        config.workerDir,
       ], { stdio: 'inherit' });
       p.on('close', (c) => resolvePromise(c ?? 1));
       p.on('error', () => resolvePromise(1));
@@ -175,13 +176,31 @@ export async function inspectWorker(container) {
   };
 }
 
-export async function startWorker(name, { setting, hash }) {
-  const [network, workspaceHost, appHost, dataHost] = await Promise.all([
-    managerNetwork(),
-    hostPath(join(config.mountsDir, name)),
-    hostPath(join(config.mcpsDir, name)),
-    hostPath(join(config.runsDir, name)),
-  ]);
+function readDockerSockGid() {
+  try {
+    const st = statSync(DOCKER_SOCK_PATH);
+    return Number.isInteger(st.gid) && st.gid >= 0 ? st.gid : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildWorkerRunArgs({
+  name,
+  network,
+  workspaceHost,
+  appHost,
+  dataHost,
+  setting,
+  hash,
+  owner,
+  dockerSockGid = undefined,
+}) {
+  const workerOwner = owner || resolveWorkerOwner([config.runsDir, config.rootDir]);
+  if (!workerOwner || !Number.isInteger(workerOwner.uid) || workerOwner.uid <= 0 || !Number.isInteger(workerOwner.gid) || workerOwner.gid <= 0) {
+    throw new Error(`非 root の worker UID/GID が必要です: ${JSON.stringify(workerOwner)}`);
+  }
+
   const container = `${config.workerPrefix}-${name}`;
   const displayName = String(setting.displayName || name)
     .replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80) || name;
@@ -200,27 +219,60 @@ export async function startWorker(name, { setting, hash }) {
   if (config.workerCpus) limitArgs.push('--cpus', config.workerCpus);
   if (config.workerPidsLimit) limitArgs.push('--pids-limit', config.workerPidsLimit);
 
-  const args = [
-    'run', '-d',
-    '--init',
-    '--name', container,
-    '--label', 'gemini-mcp.managed=true',
-    '--label', `gemini-mcp.project=${name}`,
-    '--label', `gemini-mcp.config-hash=${hash}`,
-    '--label', `gemini-mcp.manager=${config.workerPrefix}`,
-    '--network', network,
-    '--restart', 'unless-stopped',
-    '--security-opt', 'no-new-privileges:true',
-    '--log-opt', 'max-size=10m',
-    '--log-opt', 'max-file=5',
-    ...limitArgs,
-    '-v', `${workspaceHost}:/workspace`,
-    '-v', `${appHost}:/app`,
-    '-v', `${dataHost}:/data`,
-    ...envArgs,
-    '-w', '/workspace',
-    config.workerImage,
-  ];
+  const dockerSockArgs = [];
+  if (setting.dockerSocket) {
+    dockerSockArgs.push('-v', `${DOCKER_SOCK_PATH}:${DOCKER_SOCK_PATH}`);
+    const sockGid = dockerSockGid !== undefined ? dockerSockGid : readDockerSockGid();
+    if (sockGid != null) {
+      dockerSockArgs.push('--group-add', String(sockGid));
+    }
+  }
+
+  return {
+    container,
+    args: [
+      'run', '-d',
+      '--init',
+      '--user', `${workerOwner.uid}:${workerOwner.gid}`,
+      '--name', container,
+      '--label', 'gemini-mcp.managed=true',
+      '--label', `gemini-mcp.project=${name}`,
+      '--label', `gemini-mcp.config-hash=${hash}`,
+      '--label', `gemini-mcp.manager=${config.workerPrefix}`,
+      '--network', network,
+      '--restart', 'unless-stopped',
+      '--security-opt', 'no-new-privileges:true',
+      '--log-opt', 'max-size=10m',
+      '--log-opt', 'max-file=5',
+      ...limitArgs,
+      ...dockerSockArgs,
+      '-v', `${workspaceHost}:/workspace`,
+      '-v', `${appHost}:/app`,
+      '-v', `${dataHost}:/data`,
+      ...envArgs,
+      '-w', '/workspace',
+      config.workerImage,
+    ],
+  };
+}
+
+export async function startWorker(name, { setting, hash, owner }) {
+  const [network, workspaceHost, appHost, dataHost] = await Promise.all([
+    managerNetwork(),
+    hostPath(join(config.mountsDir, name)),
+    hostPath(join(config.mcpsDir, name)),
+    hostPath(join(config.runsDir, name)),
+  ]);
+  const { container, args } = buildWorkerRunArgs({
+    name,
+    network,
+    workspaceHost,
+    appHost,
+    dataHost,
+    setting,
+    hash,
+    owner,
+  });
   await docker(args);
   const info = await inspectWorker(container);
   return { container, startedAt: info.startedAt };
@@ -244,21 +296,22 @@ export async function stopWorker(container) {
   } catch { /* already gone */ }
 }
 
-// ---- logs: runs/<PJ>/YYYY-MM-DD-HH-MM.log（子コンテナ起動ごと）----
+// ---- logs: data/runs/<PJ>/YYYY-MM-DD-HH-MM.log（子コンテナ起動ごと）----
 const pad = (n) => String(n).padStart(2, '0');
 
 export function logStamp(d) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}-${pad(d.getMinutes())}`;
 }
 
-export function streamWorkerLogs(container, runDir, startedAt, { tailAll = false, onClose } = {}) {
+export function streamWorkerLogs(container, runDir, startedAt, { tailAll = false, owner, onClose } = {}) {
   const when = new Date(startedAt);
   const stamp = logStamp(Number.isNaN(when.getTime()) ? new Date() : when);
   const file = join(runDir, `${stamp}.log`);
+  const effectiveOwner = owner || resolveWorkerOwner([runDir, config.runsDir, config.rootDir]);
   const out = createWriteStream(file, { flags: 'a', mode: 0o600 });
   out.on('open', () => {
     try { chmodSync(file, 0o600); } catch { /* best effort */ }
-    chownToDirOwner(file, config.runsDir);
+    chownToOwner(file, effectiveOwner);
   });
 
   const args = ['logs', '-f'];

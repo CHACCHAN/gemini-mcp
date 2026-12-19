@@ -1,6 +1,6 @@
-// 子コンテナ側エントリポイント。
+// 子コンテナ側エントリポイント（非 root 実行対応）。
 // gemini-dc-mcp の構成を踏襲: OAuth ゲート :8790 ─▶ SuperGateway :8791 ─stdio─▶ Desktop Commander
-// （manager が /<PJ>/* をこのゲートへプロキシする）
+// （manager が <PJ>.<host> または /<PJ>/* をこのゲートへプロキシする）
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';

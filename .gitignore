@@ -1,10 +1,10 @@
 # Runtime project mounts, generated MCP apps, and persistent state/secrets
-mcps/*
-!mcps/.gitkeep
-mounts/*
-!mounts/.gitkeep
-runs/*
-!runs/.gitkeep
+data/mcps/*
+!data/mcps/.gitkeep
+data/mounts/*
+!data/mounts/.gitkeep
+data/runs/*
+!data/runs/.gitkeep
 
 # Local environment & secret files
 manager.env
