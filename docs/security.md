@@ -66,7 +66,7 @@ Docker デーモンのソケット（`/var/run/docker.sock`）へアクセスで
 - [ ] `manager.env` と `compose.yaml` が `.gitignore` で除外されており、トークンやローカルパスがリポジトリにコミットされていないこと。
 - [ ] `compose.yaml` の `ports` を不要に `0.0.0.0:8080` で公開していないこと（ローカル確認のみ `127.0.0.1:8080:8080`）。
 - [ ] Docker 操作が不要なプロジェクトで `setting.json` の `"dockerSocket": false`（または `WORKER_DOCKER_SOCK=false`）を設定していること。
-- [ ] 外部公開時は `PUBLISH_MODE=cloudflare` + `ROUTING_MODE=subdomain`（ワイルドカード `*.<PUBLIC_HOSTNAME>`）または `tailscale` + `ROUTING_MODE=path` で HTTPS 終端されていること。
+- [ ] 外部公開時は `PUBLISH_MODE=cloudflare` + `ROUTING_MODE=subdomain`（単一 Tunnel にプロジェクト別 `<PJ>.<PUBLIC_HOSTNAME>` を登録、または任意で `*.<PUBLIC_HOSTNAME>`）あるいは `tailscale` + `ROUTING_MODE=path` で HTTPS 終端されていること。
 - [ ] Tailscale を使わない場合、`compose.yaml` から `cap_add: [NET_ADMIN]` と `devices: [/dev/net/tun:/dev/net/tun]` を削除していること。
 - [ ] 必要に応じて `WORKER_MEMORY`・`WORKER_CPUS`・`WORKER_PIDS_LIMIT` を設定し、強固なパスワード（自動生成値のまま推奨）を使用していること。
 - [ ] より厳格な運用が必要な場合、`GDM_REQUIRE_PKCE=true` や `GDM_ALLOWED_REDIRECT_URIS` の設定を検討すること。

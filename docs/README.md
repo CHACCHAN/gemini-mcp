@@ -59,5 +59,5 @@ flowchart LR
 3. **子コンテナ起動**: `manager` は `setting.json`・`credentials.json`・実行設定から `configHash` を計算し、ホスト非 root UID（`--user`）と `no-new-privileges:true` 付きで子コンテナを起動・再作成します。
 4. **OAuth 認可と MCP 通信**:
    - クライアントは `/.well-known/oauth-protected-resource` / `/.well-known/oauth-authorization-server` を取得し、`/authorize` でパスワード認可（CSRF + PKCE S256 対応）、`/token` で Bearer トークンを取得します。
-   - `/mcp` へのリクエストは `manager` が Host サブドメイン（既定）またはパスプレフィックスで対象コンテナに転送し、子コンテナの OAuth ゲートがトークンを検証した上で `127.0.0.1:8791` の SuperGateway（→ Desktop Commander）へプロキシします。
+   - `/mcp` へのリクエストは、単一の Cloudflare Tunnel / Tailscale 経由で manager に到達し、`manager` が Host サブドメイン（既定: `<PJ>.<PUBLIC_HOSTNAME>`）またはパスプレフィックスで対象コンテナに転送します（プロジェクトが増えても manager と Tunnel は 1 つのままで、worker コンテナのみ増えます）。子コンテナの OAuth ゲートがトークンを検証した上で `127.0.0.1:8791` の SuperGateway（→ Desktop Commander）へプロキシします。
 5. **終了処理**: `manager` が `SIGTERM` / `SIGINT` を受け取ると、トンネルと管理下の子コンテナをすべてグレースフル停止して終了します。

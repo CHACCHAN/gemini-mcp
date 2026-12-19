@@ -134,8 +134,9 @@ function startCloudflare({ runOnce, loop }) {
     console.log('[tunnel:cloudflare] CLOUDFLARE_TUNNEL_TOKEN が未設定です（manager.env を参照）');
     return;
   }
+  const baseHost = config.publicHostname || 'example.com';
   const hostHint = config.routingMode === 'subdomain'
-    ? `Public Hostname に "*.${config.publicHostname || 'mcp.example.com'}"、`
+    ? `Public Hostname にプロジェクトごとの "<PJ>.${baseHost}"（任意で "*.${baseHost}" も可）を登録し、`
     : 'Public Hostname の ';
   console.log(`[tunnel:cloudflare] 起動します。ダッシュボードの ${hostHint}Service に "HTTP http://localhost:${config.proxyPort}" を向けてください`);
   loop('cloudflare', () => runOnce('cloudflared', ['tunnel', '--no-autoupdate', 'run'], {

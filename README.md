@@ -52,11 +52,11 @@ cp manager.env.example manager.env
 既定の `ROUTING_MODE=subdomain`・`PUBLISH_MODE=none`・`PUBLIC_HOSTNAME` 空のままなら外部公開せず、
 `http://<PJ>.localhost:8080/mcp` のローカル確認構成で manager と子コンテナだけが動く（ホストから接続する場合は `compose.yaml` の `ports: ["127.0.0.1:8080:8080"]` を有効化）。
 
-- **cloudflare（推奨・`ROUTING_MODE=subdomain`）**: `CLOUDFLARE_TUNNEL_TOKEN` と `PUBLIC_HOSTNAME`（例: `mcp.example.com`）を設定。
-  ダッシュボードの Public Hostname にワイルドカード `*.mcp.example.com`、Service に `HTTP http://localhost:8080`（`PROXY_PORT`）を向ける。
-  URL は `https://<PJ>.mcp.example.com/mcp` となり、標準のルート `/.well-known/oauth-*` がそのまま使える。
+- **cloudflare（推奨・`ROUTING_MODE=subdomain`）**: `CLOUDFLARE_TUNNEL_TOKEN` とベースドメイン `PUBLIC_HOSTNAME`（例: `example.com`、先頭に `*.` は付けない）を設定。
+  **単一の Cloudflare Tunnel** のダッシュボードで、プロジェクトごとに Public Hostname `<PJ>.<PUBLIC_HOSTNAME>`（Service: `HTTP http://localhost:8080`）を登録する（任意でワイルドカード `*.<PUBLIC_HOSTNAME>` も可）。manager と Tunnel は常に 1 インスタンスのままで、子コンテナだけがプロジェクト単位に増える。
+  URL は `https://<PJ>.<PUBLIC_HOSTNAME>/mcp` となり、標準のルート `/.well-known/oauth-*` がそのまま使える。
 - **tailscale（`ROUTING_MODE=path` 推奨）**: `TAILSCALE_AUTH_KEY` と `PUBLIC_HOSTNAME`（`*.ts.net`）を設定し、
-  ワイルドカード DNS が使えないため `ROUTING_MODE=path`（URL: `https://<PUBLIC_HOSTNAME>/<PJ>/mcp`）を指定する。
+  任意のサブドメインを追加できないため `ROUTING_MODE=path`（URL: `https://<PUBLIC_HOSTNAME>/<PJ>/mcp`）を指定する。
   `TAILSCALE_FUNNEL=true` でインターネット公開、false なら tailnet 内のみ。
 - **任意設定**: 子コンテナの Docker ソケット既定値（`WORKER_DOCKER_SOCK=true`）、実行 UID/GID（`WORKER_UID`/`WORKER_GID`）、
   リソース制限（`WORKER_MEMORY`・`WORKER_CPUS`・`WORKER_PIDS_LIMIT`）等は `manager.env.example` を参照。
@@ -98,7 +98,7 @@ docker compose up -d --build
 
 | したいこと | 方法 |
 | --- | --- |
-| プロジェクトを追加 | `compose.yaml` の `volumes` に 1 行追記 → `docker compose up -d`（recreate） |
+| プロジェクトを追加 | `compose.yaml` の `volumes` に 1 行追記 → `docker compose up -d`（recreate）。`PUBLISH_MODE=cloudflare` の場合は同じ Tunnel の Public Hostname に `<PJ>.<PUBLIC_HOSTNAME>`（`HTTP http://localhost:8080`）を追加 |
 | プロジェクトを外す | `data/runs/<PJ>/setting.json` を `enabled: false` にするか、mount を外す |
 | パスワード・設定を変える | `data/runs/<PJ>/setting.json`（`password` や `dockerSocket`）を編集（子コンテナが自動で作り直される） |
 | MCP アプリをカスタマイズ | `data/mcps/<PJ>/` を編集 → `docker restart gemini-mcp-worker-<PJ>` |

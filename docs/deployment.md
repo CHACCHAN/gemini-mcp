@@ -32,6 +32,9 @@ cp compose.yaml.example compose.yaml
 
 # 2. compose.yaml の volumes に対象プロジェクトを追記
 #    - /host/path/to/my-project:/gemini-mcp/data/mounts/my-project
+#    ※ PUBLISH_MODE=cloudflare + ROUTING_MODE=subdomain の場合は、単一 Tunnel の
+#       Public Hostname に my-project.<PUBLIC_HOSTNAME> -> HTTP http://localhost:8080 を追加
+#       （ワイルドカード *.<PUBLIC_HOSTNAME> の利用は任意）
 
 # 3. ビルド & 起動
 docker compose up -d --build
@@ -61,7 +64,7 @@ docker compose logs -f manager
 ### 3. 更新・再起動・停止
 
 - **manager コードの反映**: リポジトリは bind mount されているため `docker compose restart manager` で反映されます（`manager/Dockerfile` 変更時は `docker compose up -d --build`）。
-- **プロジェクト追加・マウント変更**: `compose.yaml` の `volumes` を編集し `docker compose up -d` で manager を再作成します。
+- **プロジェクト追加・マウント変更**: `compose.yaml` の `volumes` を編集し `docker compose up -d` で manager を再作成します。`PUBLISH_MODE=cloudflare`（`ROUTING_MODE=subdomain`）の場合は、既存の単一 Tunnel に Public Hostname `<PJ>.<PUBLIC_HOSTNAME>` → `HTTP http://localhost:8080` を 1 件追加します（manager と Tunnel は 1 インスタンスのまま、worker コンテナのみ追加されます）。
 - **子コンテナのみ再起動**: `data/mcps/<PJ>/` 編集後は `docker restart gemini-mcp-worker-<PJ>`（`WORKER_PREFIX` 変更時は `${WORKER_PREFIX}-<PJ>`）。
 - **worker イメージの自動再ビルド**: `worker/Dockerfile`・`worker/start.sh`・`worker/template/package.json` を変更すると、manager が内容ハッシュ（`gemini-mcp.worker-build-hash`）の差分を検知して自動で再ビルドします。
 - **全停止**: `docker compose down`（manager が管理下の子コンテナをグレースフル停止します）。

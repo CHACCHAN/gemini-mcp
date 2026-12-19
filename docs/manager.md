@@ -153,6 +153,7 @@
 
 - **`PUBLISH_MODE=cloudflare`**:
   - `cloudflared tunnel --no-autoupdate run` を起動します。
+  - `ROUTING_MODE=subdomain`（既定）では、単一の Cloudflare Tunnel に対してプロジェクトごとに Public Hostname `<PJ>.<PUBLIC_HOSTNAME>` → `HTTP http://localhost:<PROXY_PORT>` を登録する運用を推奨します（ワイルドカード `*.<PUBLIC_HOSTNAME>` は任意。manager と Tunnel は常に 1 つのみで、worker コンテナだけがプロジェクト単位に増えます）。
   - `TUNNEL_TOKEN` はコマンドライン引数ではなく環境変数で渡し、しかも `PATH`/`HOME`/`TZ`/プロキシ等のホワイトリスト環境変数のみに絞るため、`TAILSCALE_AUTH_KEY` 等の他シークレットは子プロセスへ渡りません。
 - **`PUBLISH_MODE=tailscale`**:
   - `data/runs/tailscale` をモード `0o700` で作成し、`tailscaled --statedir=...` を起動します。
