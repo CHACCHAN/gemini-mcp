@@ -58,6 +58,8 @@ const SSE_KEEPALIVE_MS = Math.min(60_000, Math.max(1_000,
 const CODE_TTL = 300;
 const MAX_CODES = 1000;
 const MAX_TOKENS = 1000;
+const CSRF_TTL = 900;
+const MAX_CSRF_TOKENS = 500;
 const HEALTH_TIMEOUT_MS = 1500;
 const MCP_PATH = '/mcp';
 const CSRF_COOKIE = 'gdm_csrf';
@@ -89,8 +91,11 @@ class HttpError extends Error {
 
 // ---- credentials (re-read when credentials.json changes or is atomically replaced) ----
 let creds;
+let lastCredsRaw = null;
 function loadCredentials() {
-  const c = JSON.parse(readFileSync(CREDENTIALS_FILE, 'utf8'));
+  const raw = readFileSync(CREDENTIALS_FILE, 'utf8');
+  if (raw === lastCredsRaw) return false;
+  const c = JSON.parse(raw);
   if (
     !c || typeof c !== 'object'
     || typeof c.clientId !== 'string' || !c.clientId
@@ -100,6 +105,8 @@ function loadCredentials() {
     throw new Error('credentials.json is incomplete');
   }
   creds = { clientId: c.clientId, clientSecret: c.clientSecret, password: c.password };
+  lastCredsRaw = raw;
+  return true;
 }
 loadCredentials();
 
@@ -109,11 +116,14 @@ try {
   // Watch DATA_DIR rather than CREDENTIALS_FILE directly so atomic renameSync
   // updates (which replace the inode) continue triggering reloads on Linux.
   dirWatcher = watch(DATA_DIR, (_event, filename) => {
-    if (filename && String(filename) !== 'credentials.json') return;
+    if (filename) {
+      const name = String(filename);
+      if (name.endsWith('.log') || name !== 'credentials.json') return;
+    }
     if (reloadTimer) clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => {
       reloadTimer = null;
-      try { loadCredentials(); log('credentials reloaded'); }
+      try { if (loadCredentials()) log('credentials reloaded'); }
       catch (e) { log('credentials reload failed:', e.message); }
     }, 100);
     reloadTimer.unref();
@@ -364,16 +374,40 @@ function parseCookies(req) {
   return out;
 }
 
+const csrfTokens = new Map(); // token -> { exp, clientId, redirectUri, state }
+
+function pruneCsrfTokens(t = now()) {
+  for (const [k, v] of csrfTokens) if (v.exp <= t) csrfTokens.delete(k);
+}
+
+function issueCsrfToken(p) {
+  const t = now();
+  pruneCsrfTokens(t);
+  while (csrfTokens.size >= MAX_CSRF_TOKENS) {
+    const oldest = csrfTokens.keys().next().value;
+    if (oldest === undefined) break;
+    csrfTokens.delete(oldest);
+  }
+  const token = randomBytes(24).toString('base64url');
+  csrfTokens.set(token, {
+    exp: t + CSRF_TTL,
+    clientId: p.get('client_id') || '',
+    redirectUri: p.get('redirect_uri') || '',
+    state: p.get('state') || '',
+  });
+  return token;
+}
+
 function csrfCookiePath(publicUrl) {
   const basePath = new URL(publicUrl).pathname.replace(/\/+$/, '');
   return `${basePath}/authorize`;
 }
 
-function buildCsrfCookie(token, publicUrl, maxAge = 900) {
+function buildCsrfCookie(token, publicUrl, maxAge = CSRF_TTL) {
   const parts = [
     `${CSRF_COOKIE}=${token}`,
     'HttpOnly',
-    'SameSite=Strict',
+    'SameSite=Lax',
     `Path=${csrfCookiePath(publicUrl)}`,
     `Max-Age=${maxAge}`,
   ];
@@ -540,14 +574,20 @@ function renderAuthorizePage(res, p, { publicUrl, csrfToken, message = '', statu
   const hidden = AUTH_FIELDS
     .map((k) => (p.get(k) != null ? `<input type="hidden" name="${k}" value="${esc(p.get(k))}">` : ''))
     .join('');
-  const redirectHost = (() => { try { return new URL(p.get('redirect_uri')).host; } catch { return '?'; } })();
+  let redirectHost = '?';
+  let formAction = "form-action 'self'";
+  try {
+    const ru = new URL(p.get('redirect_uri'));
+    redirectHost = ru.host;
+    if (ru.origin && ru.origin !== 'null') formAction = `form-action 'self' ${ru.origin}`;
+  } catch { /* fallback to 'self' */ }
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; ${formAction}; frame-ancestors 'none'; base-uri 'none'`,
+    'Referrer-Policy': 'same-origin',
     'Set-Cookie': buildCsrfCookie(csrfToken, publicUrl),
   });
   // The form action is relative so it keeps working under the manager's path
@@ -576,6 +616,37 @@ ${hidden}
 </form></body></html>`);
 }
 
+function csrfFailureReason(req, p, publicUrl, existingCsrf) {
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (secFetchSite === 'cross-site') return 'cross_site';
+
+  const expectedOrigin = new URL(publicUrl).origin;
+  const originHeader = req.headers.origin;
+  if (typeof originHeader === 'string' && originHeader !== '' && originHeader !== expectedOrigin && originHeader !== 'null') {
+    return 'origin_mismatch';
+  }
+
+  const formCsrf = p.get('csrf_token') || '';
+  if (!CSRF_TOKEN_RE.test(formCsrf)) return 'missing_or_expired_token';
+  const entry = csrfTokens.get(formCsrf);
+  if (!entry || entry.exp <= now()) {
+    csrfTokens.delete(formCsrf);
+    return 'missing_or_expired_token';
+  }
+  if (
+    entry.clientId !== (p.get('client_id') || '')
+    || entry.redirectUri !== (p.get('redirect_uri') || '')
+    || entry.state !== (p.get('state') || '')
+  ) {
+    return 'binding_mismatch';
+  }
+  // If the browser sent our CSRF cookie, require it to match the submitted form
+  // token; if no cookie was sent (e.g. cookie-blocked WebView), allow when the
+  // server-side bound token + Origin/Sec-Fetch-Site checks passed.
+  if (existingCsrf && !safeEqual(existingCsrf, formCsrf)) return 'cookie_mismatch';
+  return null;
+}
+
 async function handleAuthorize(req, res, url) {
   const PUBLIC_URL = publicBase(url);
   const p = req.method === 'POST' ? await readParams(req) : url.searchParams;
@@ -587,27 +658,21 @@ async function handleAuthorize(req, res, url) {
     });
   }
 
-  const cookies = parseCookies(req);
-  const existingCsrf = CSRF_TOKEN_RE.test(cookies[CSRF_COOKIE] || '') ? cookies[CSRF_COOKIE] : '';
-
   if (req.method !== 'POST') {
-    const csrfToken = existingCsrf || randomBytes(24).toString('base64url');
+    const csrfToken = issueCsrfToken(p);
     return renderAuthorizePage(res, p, { publicUrl: PUBLIC_URL, csrfToken });
   }
 
-  // CSRF validation: verify Origin (if present) and double-submit cookie token.
-  // Rejecting invalid CSRF before password checks prevents cross-site rate-limit DoS.
-  const expectedOrigin = new URL(PUBLIC_URL).origin;
-  const originHeader = req.headers.origin;
-  const originMismatch = typeof originHeader === 'string' && originHeader !== expectedOrigin;
+  const cookies = parseCookies(req);
+  const existingCsrf = CSRF_TOKEN_RE.test(cookies[CSRF_COOKIE] || '') ? cookies[CSRF_COOKIE] : '';
   const formCsrf = p.get('csrf_token') || '';
-  const csrfValid = !originMismatch
-    && existingCsrf !== ''
-    && CSRF_TOKEN_RE.test(formCsrf)
-    && safeEqual(existingCsrf, formCsrf);
-  if (!csrfValid) {
-    const freshCsrf = randomBytes(24).toString('base64url');
-    log(`authorize: rejected invalid CSRF token from ${clientIp(req)}`);
+
+  // CSRF validation: verify Sec-Fetch-Site, Origin, server-side bound token,
+  // and (when present) matching cookie BEFORE password/rate-limit checks.
+  const csrfProblem = csrfFailureReason(req, p, PUBLIC_URL, existingCsrf);
+  if (csrfProblem) {
+    const freshCsrf = issueCsrfToken(p);
+    log(`authorize: rejected invalid CSRF token (${csrfProblem}) from ${clientIp(req)}`);
     return renderAuthorizePage(res, p, {
       publicUrl: PUBLIC_URL,
       csrfToken: freshCsrf,
@@ -620,7 +685,7 @@ async function handleAuthorize(req, res, url) {
   if (authLimiter.isLimited(ip)) {
     return renderAuthorizePage(res, p, {
       publicUrl: PUBLIC_URL,
-      csrfToken: existingCsrf,
+      csrfToken: formCsrf,
       message: '試行回数が多すぎます。しばらく待ってから再試行してください。',
       status: 429,
     });
@@ -630,12 +695,13 @@ async function handleAuthorize(req, res, url) {
     log(`authorize: wrong password from ${ip}`);
     return renderAuthorizePage(res, p, {
       publicUrl: PUBLIC_URL,
-      csrfToken: existingCsrf,
+      csrfToken: formCsrf,
       message: 'パスワードが違います。',
       status: 401,
     });
   }
 
+  csrfTokens.delete(formCsrf);
   const code = newToken();
   storeAuthCode(code, {
     clientId: creds.clientId,
@@ -1058,6 +1124,7 @@ if (LISTEN_HOST === '127.0.0.1') listenOn('::1', false);
 const maintenanceTimer = setInterval(() => {
   const t = now();
   for (const [k, v] of codes) if (v.exp <= t) codes.delete(k);
+  pruneCsrfTokens(t);
   authLimiter.prune();
   tokenLimiter.prune();
 }, 60_000);
