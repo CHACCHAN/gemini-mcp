@@ -4,13 +4,28 @@ Gemini アプリのカスタムMCPから、ローカルのプロジェクトを�
 manager コンテナが `data/mounts/` にマウントされたプロジェクトごとに非 root の子コンテナ（DooD）を起こし、
 プロジェクト単位でコンテナ隔離したまま MCP サーバーを外部公開する。
 
-```
-Gemini ──https──▶ Cloudflare Tunnel / Tailscale ──▶ manager（Host サブドメイン振り分け / パス切替可）
-                                                          │
-                                     <PJ>.<host>/* ──▶ 子コンテナ <PJ>（非 root）
-                                                          OAuth ゲート :8790
-                                                            └─▶ SuperGateway :8791 ─stdio─▶ Desktop Commander
-                                                                  （対象プロジェクトは /workspace）
+```mermaid
+flowchart LR
+  Gemini["Gemini / MCP クライアント"]
+
+  subgraph Manager["manager コンテナ"]
+    Tunnel["Cloudflare Tunnel / Tailscale"]
+    Proxy["リバースプロキシ :8080\nHost サブドメイン / パス振り分け"]
+    Reconcile["reconcile (DooD)"]
+  end
+
+  subgraph Worker["子コンテナ {PJ} (非 root)"]
+    Auth["OAuth 2.1 ゲート :8790"]
+    SG["SuperGateway :8791"]
+    DC["Desktop Commander\n(/workspace)"]
+  end
+
+  Gemini -- "HTTPS" --> Tunnel
+  Tunnel -- "HTTP :8080" --> Proxy
+  Proxy -- "{PJ}.{host}/* (既定)\nまたは /{PJ}/* (path)" --> Auth
+  Auth -- "127.0.0.1:8791" --> SG
+  SG -- "stdio" --> DC
+  Reconcile -. "docker.sock で起動・管理" .-> Worker
 ```
 
 ## ディレクトリ

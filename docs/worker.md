@@ -87,14 +87,16 @@ worker/
 
 ### 内部データフロー
 
-```
-manager proxy ──▶ auth-server.mjs (:8790, 0.0.0.0)
-                        │  Bearer 認証・SSE 境界 keep-alive
-                        ▼
-                  SuperGateway (:8791, 127.0.0.1)
-                        │  stdio (Streamable HTTP --stateful)
-                        ▼
-                  Desktop Commander (cwd: /workspace)
+```mermaid
+flowchart LR
+  Proxy["manager proxy"]
+  Auth["auth-server.mjs\n(:8790, 0.0.0.0)"]
+  SG["SuperGateway\n(:8791, 127.0.0.1)"]
+  DC["Desktop Commander\n(cwd: /workspace)"]
+
+  Proxy --> Auth
+  Auth -- "Bearer 認証・SSE 境界 keep-alive" --> SG
+  SG -- "stdio (Streamable HTTP --stateful)" --> DC
 ```
 
 ### 3.1 `worker/template/package.json`

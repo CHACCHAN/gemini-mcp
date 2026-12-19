@@ -16,25 +16,26 @@
 
 ```mermaid
 flowchart LR
-  Gemini["Gemini / MCP クライアント"] -- "HTTPS" --> Tunnel["Cloudflare Tunnel / Tailscale"]
-  Tunnel -- "HTTP :8080" --> Proxy["manager リバースプロキシ"]
-  Proxy -- "Host: <PJ>.<host> (既定)\nまたは /<PJ>/* (path)" --> Auth["worker コンテナ (非 root)\nOAuth 2.1 ゲート :8790"]
-  Auth -- "127.0.0.1:8791" --> SG["SuperGateway\n(Streamable HTTP / SSE)"]
-  SG -- "stdio" --> DC["Desktop Commander\n(/workspace)"]
-  Manager["manager reconcile"] -. "DooD (/var/run/docker.sock)" .-> Auth
-```
+  Gemini["Gemini / MCP クライアント"]
 
-```text
-Gemini ──https──▶ Cloudflare Tunnel / Tailscale ──▶ manager (:8080)
-                                                          │
-                         [subdomain 既定] <PJ>.<host>/* ──┤
-                         [path 切替時]    /<PJ>/*       ──▼
-                                             子コンテナ <PJ> (非 root)
-                                               OAuth ゲート :8790
-                                                 └─▶ SuperGateway :8791 ─stdio─▶ Desktop Commander
-                                                       /workspace = data/mounts/<PJ>
-                                                       /app       = data/mcps/<PJ>
-                                                       /data      = data/runs/<PJ>
+  subgraph Manager["manager コンテナ"]
+    Tunnel["Cloudflare Tunnel / Tailscale"]
+    Proxy["リバースプロキシ :8080"]
+    Reconcile["reconcile (DooD)"]
+  end
+
+  subgraph Worker["子コンテナ {PJ} (非 root)"]
+    Auth["OAuth 2.1 ゲート :8790\n/data = data/runs/{PJ}"]
+    SG["SuperGateway :8791\nStreamable HTTP / SSE"]
+    DC["Desktop Commander\n/workspace = data/mounts/{PJ}\n/app = data/mcps/{PJ}"]
+  end
+
+  Gemini -- "HTTPS" --> Tunnel
+  Tunnel -- "HTTP :8080" --> Proxy
+  Proxy -- "Host: {PJ}.{host} (既定)\nまたは /{PJ}/* (path)" --> Auth
+  Auth -- "127.0.0.1:8791" --> SG
+  SG -- "stdio" --> DC
+  Reconcile -. "docker.sock" .-> Worker
 ```
 
 ## ディレクトリ全体マップ

@@ -4,20 +4,16 @@
 
 ## 信頼境界と権限モデル
 
-```text
-[インターネット / Gemini]
-   │  HTTPS + OAuth 2.1 Bearer トークン（/mcp）
-   │  パスワード + CSRF + レート制限（/authorize）
-   ▼
-[Cloudflare Tunnel / Tailscale]
-   │  ローカル HTTP (127.0.0.1:8080)
-   ▼
-[manager コンテナ (root / docker.sock)]  ◀── ホスト root 相当の権限
-   │  Host / パス検証、ヘッダ正規化、トラバーサル遮断
-   ▼
-[worker コンテナ (非 root UID / no-new-privileges)]
-   │  /workspace = 対象プロジェクトのみ
-   │  ※ dockerSocket: true の場合はホストの docker.sock へアクセス可能
+```mermaid
+flowchart TD
+  Client["インターネット / Gemini"]
+  Tunnel["Cloudflare Tunnel / Tailscale"]
+  Manager["manager コンテナ\n(root / docker.sock = ホスト root 相当)"]
+  Worker["worker コンテナ\n(非 root UID / no-new-privileges)\n/workspace = 対象プロジェクトのみ\n※ dockerSocket: true の場合は docker.sock アクセス可"]
+
+  Client -- "HTTPS + OAuth 2.1 Bearer (/mcp)\nパスワード + CSRF + レート制限 (/authorize)" --> Tunnel
+  Tunnel -- "ローカル HTTP (127.0.0.1:8080)" --> Manager
+  Manager -- "Host・パス検証 / ヘッダ正規化 / トラバーサル遮断" --> Worker
 ```
 
 - **manager**: DooD（Docker outside of Docker）で子コンテナを作成・管理するため、`/var/run/docker.sock` をマウントし `root` で動作します（本番では `no-new-privileges:true` を付与）。
