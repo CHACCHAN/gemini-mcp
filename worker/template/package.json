@@ -2,6 +2,7 @@
   "name": "gemini-mcp-worker-app",
   "private": true,
   "version": "0.0.0",
+  "license": "MIT",
   "type": "module",
   "description": "data/mcps/<PJ>/ に配置される子コンテナ側 MCP アプリ（Desktop Commander + SuperGateway + OAuth ゲート）",
   "dependencies": {

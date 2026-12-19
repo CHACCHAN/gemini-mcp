@@ -2,6 +2,7 @@
   "name": "gemini-mcp-manager",
   "private": true,
   "version": "0.0.0",
+  "license": "MIT",
   "type": "module",
   "description": "gemini-mcp manager: data/mounts/ を監視し、プロジェクトごとに子コンテナ（MCP サーバー）を DooD で起動・公開する",
   "engines": {

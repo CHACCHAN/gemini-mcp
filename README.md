@@ -114,3 +114,17 @@ manager のコード変更は bind mount なので `docker compose restart manag
 - 既定テンプレートの依存関係（SuperGateway / Desktop Commander）は worker イメージに事前インストール済みのため初回起動は高速。
   `data/mcps/<PJ>/package.json` をカスタマイズした場合のみ、起動時に `data/mcps/<PJ>/node_modules` へ自動インストールされる。
 - Cloudflare API によるトンネル+DNS の自動作成など「API を設定するだけ」の自動セットアップは今後の拡張。
+
+## ドキュメント
+
+詳細な設計・リファレンスは [docs/README.md](./docs/README.md) を参照してください。
+
+- [manager ガイド](./docs/manager.md) — `manager/` の構成・環境変数・ルーティング・トンネル管理
+- [worker ガイド](./docs/worker.md) — `worker/` のイメージ・起動スクリプト・OAuth ゲート・カスタマイズ
+- [data ガイド](./docs/data.md) — `data/` のファイルスキーマ・所有権・バックアップと削除
+- [DevContainer / Compose ガイド](./docs/devcontainer.md) — 本番/開発の差分・開発手順・トラブル対処
+- [セキュリティガイド](./docs/security.md) — 信頼境界・`docker.sock` リスクと制御・公開チェックリスト
+
+## ライセンス
+
+[MIT License](./LICENSE) © 2026 CHACCHAN
