@@ -9,7 +9,7 @@
 | [manager.md](./manager.md) | `manager/` | manager 本体（reconcile、リバースプロキシ、Docker 制御、トンネル管理、環境変数リファレンス） |
 | [worker.md](./worker.md) | `worker/` | worker イメージ、`start.sh`、OAuth ゲート + SuperGateway テンプレート、プロジェクト別カスタマイズ |
 | [data.md](./data.md) | `data/` | `mounts/`・`mcps/`・`runs/` の役割、各種設定・認証ファイルのスキーマ、所有権・バックアップ手順 |
-| [devcontainer.md](./devcontainer.md) | `.devcontainer/`, `compose*.yaml` | 本番/開発 Compose 構成の差分、DevContainer 開発手順、dev/prod 併存、トラブルシューティング |
+| [deployment.md](./deployment.md) | `compose.yaml` | Compose 構成、本番・ローカル運用手順、複数インスタンス併存、構文チェック、トラブルシューティング |
 | [security.md](./security.md) | 全体セキュリティ | 信頼境界、DooD / `docker.sock` のリスクと制御、OAuth/PKCE/CSRF 防御、公開前チェックリスト |
 
 ## 全体アーキテクチャ
@@ -42,10 +42,8 @@ flowchart LR
 
 | パス | 役割 |
 | --- | --- |
-| `compose.yaml` | 本番用 Docker Compose 定義（`manager` サービス・ネットワーク `gemini-mcp-net`） |
-| `compose.dev.yaml` | 開発（devcontainer）用 Compose オーバーライド（`gemini-mcp-net-dev`・`WORKER_PREFIX=gemini-mcp-worker-dev`） |
-| `manager.env.example` | `manager.env` のひな形（本番・開発共通、実体 `manager.env` は `.gitignore` 済み） |
-| `.devcontainer/` | VS Code DevContainer 定義（`devcontainer.json`, `Dockerfile`） |
+| `compose.yaml` | Docker Compose 定義（`manager` サービス・ネットワーク `gemini-mcp-net`） |
+| `manager.env.example` | `manager.env` のひな形（実体 `manager.env` は `.gitignore` 済み） |
 | `manager/` | manager サービス本体（`Dockerfile`, `package.json`, `src/*.mjs`） |
 | `worker/` | 子コンテナイメージ定義（`Dockerfile`, `.dockerignore`, `start.sh`）とアプリひな形（`template/`） |
 | `data/mounts/<PJ>/` | 対象プロジェクトの bind mount 先（ディレクトリ名がプロジェクト名 `<PJ>` になる） |

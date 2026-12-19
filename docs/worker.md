@@ -200,7 +200,7 @@ manager が新しいプロジェクトディレクトリを `data/mounts/<PJ>` �
    ```sh
    docker restart gemini-mcp-worker-<PJ>
    ```
-   （開発用 compose の場合は `WORKER_PREFIX` に合わせて `gemini-mcp-worker-dev-<PJ>`）
+   （`WORKER_PREFIX` を変更している場合は `${WORKER_PREFIX}-<PJ>`）
 3. 起動時に `worker/start.sh` が `/opt/worker/package.json` との差分および `.pkg-sha256` の不一致を検出し、`/app/node_modules` に自動インストールします。
 4. `src/index.mjs` は `/app/node_modules` を `/opt/worker/node_modules` より優先して読み込むため、カスタム依存が即座に有効になります。
 

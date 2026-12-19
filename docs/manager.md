@@ -2,7 +2,7 @@
 
 `manager/` は、`data/mounts/` 配下のプロジェクトを監視し、プロジェクトごとの MCP 子コンテナ（worker）を DooD（Docker-out-of-Docker）で起動・更新・停止するとともに、リバースプロキシと外部公開トンネル（Cloudflare Tunnel / Tailscale）を一元管理するゼロ依存の Node.js 22+ サービスです。
 
-関連ドキュメント: [ドキュメント目次](./README.md) / [worker ガイド](./worker.md) / [data ガイド](./data.md) / [DevContainer・Compose](./devcontainer.md) / [セキュリティ](./security.md)
+関連ドキュメント: [ドキュメント目次](./README.md) / [worker ガイド](./worker.md) / [data ガイド](./data.md) / [デプロイ・Compose](./deployment.md) / [セキュリティ](./security.md)
 
 ---
 
@@ -23,7 +23,7 @@
 
 ## 環境変数リファレンス
 
-設定値は主にルート直下の `manager.env`（`manager.env.example` をコピー）または `compose.yaml` / `compose.dev.yaml` から渡します。不正な値が指定された場合は警告ログを出力し、安全な既定値へフォールバックします。
+設定値は主にルート直下の `manager.env`（`manager.env.example` をコピー）または `compose.yaml` から渡します。不正な値が指定された場合は警告ログを出力し、安全な既定値へフォールバックします。
 
 | 環境変数 | デフォルト値 | 制約・バリデーション | 用途 |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@
 | `TAILSCALE_FUNNEL` | `false` | `'true'` のみ有効 | `true` なら `tailscale funnel --bg`（インターネット公開）、それ以外は `tailscale serve --bg`（tailnet 内限定）。 |
 | `TAILSCALE_HOSTNAME` | `gemini-mcp` | `^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$` | `tailscale up --hostname=` に渡すノード名。 |
 | `WORKER_IMAGE` | `gemini-mcp-worker:latest` | 空不可 | worker コンテナに使う Docker イメージ名。 |
-| `WORKER_PREFIX` | `gemini-mcp-worker` | `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,40}$` | worker コンテナ名（`${WORKER_PREFIX}-<PJ>`）と管理ラベル `gemini-mcp.manager` のスコープ（`compose.dev.yaml` では `gemini-mcp-worker-dev`）。 |
+| `WORKER_PREFIX` | `gemini-mcp-worker` | `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,40}$` | worker コンテナ名（`${WORKER_PREFIX}-<PJ>`）と管理ラベル `gemini-mcp.manager` のスコープ（同一ホスト複数インスタンス分離時に変更）。 |
 | `WORKER_PORT` | `8790` | `1..65535` の整数 | worker 内 OAuth ゲートの待ち受けポート（`GDM_AUTH_PORT`）。 |
 | `WORKER_DOCKER_SOCK` | `true` | `'false'`（大文字小文字無視）で無効、それ以外は有効 | プロジェクトの `setting.json` 生成時に書き込む `dockerSocket` の既定値。 |
 | `WORKER_UID` | 未設定（自動） | `1..2147483647` の非 root 整数（`0` は拒否） | worker コンテナの実行 UID。未設定時はホストディレクトリの非 root 所有者 UID、それも root なら `1000`。 |
@@ -167,9 +167,9 @@
 ## 開発・検証コマンド
 
 ```bash
-# manager/src/*.mjs 全ファイルの構文チェック（Node.js 22+）
+# manager/src/*.mjs 全ファイルの構文チェック（ホスト側・Node.js 22+）
 npm --prefix manager run check
 
-# DevContainer 内で manager を手動起動（compose.dev.yaml は command: sleep infinity）
-sudo node manager/src/index.mjs
+# manager コンテナ内での構文チェック（manager/Dockerfile は /usr/local/bin/node のみ同梱）
+docker compose exec manager sh -c 'for f in manager/src/*.mjs; do node --check "$f" || exit 1; done'
 ```

@@ -32,15 +32,13 @@ flowchart LR
 
 | パス | 役割 |
 | --- | --- |
-| `compose.yaml` | 本番用 Compose 定義（manager を起動） |
-| `compose.dev.yaml` | 開発（devcontainer）用オーバーライド（`WORKER_PREFIX=gemini-mcp-worker-dev` 等） |
-| `.devcontainer/` | VS Code devcontainer 定義（`compose.yaml` + `compose.dev.yaml` を使用） |
+| `compose.yaml` | Docker Compose 定義（manager を起動） |
 | `manager/` | manager 本体（`Dockerfile` + `src/`、Node.js・依存なし・`cloudflared`/`tailscale` 同梱） |
 | `worker/` | 子コンテナ用イメージ定義（`Dockerfile`・`start.sh`）と MCP アプリひな形（`template/`） |
 | `data/mounts/<PJ>/` | compose でマウントする対象プロジェクト（ここにある数だけ MCP が稼働する） |
 | `data/mcps/<PJ>/` | プロジェクトごとの MCP アプリ。子コンテナの `/app` にマウント。初回は `worker/template/` から自動生成後に自由編集 |
 | `data/runs/<PJ>/` | 永続状態（manager は消さない）: `setting.json`・`credentials.json`・`connect.yaml`・`tokens.json`・`YYYY-MM-DD-HH-MM.log` |
-| `manager.env` | manager 設定（`manager.env.example` をコピー。gitignore 済み・本番/開発で共通） |
+| `manager.env` | manager 設定（`manager.env.example` をコピー。gitignore 済み） |
 
 ## 使い方
 
@@ -77,19 +75,14 @@ cp manager.env.example manager.env
 ### 3. 起動する
 
 ```sh
-# 本番
 docker compose up -d --build
-
-# 開発（devcontainer）
-#   VS Code で「Reopen in Container」。compose.dev.yaml が command を sleep infinity に
-#   上書きするため、開発中は manager を手動起動: sudo node manager/src/index.mjs
 ```
 
 初回起動時に自動で行われること:
 
 1. `data/runs/<PJ>/setting.json` を自動生成（OAuth パスワード・`dockerSocket` 既定値を含む）
 2. `data/mcps/<PJ>/` を `worker/template/` から生成
-3. 既定の依存関係と開発 CLI（`docker`, `docker compose`, `git`, `curl`, `jq`, `rg`, `openssh-client` 等）を含む worker イメージをビルド（定義変更時は自動再ビルド）し、非 root（`--user`）で子コンテナ `gemini-mcp-worker-<PJ>`（開発時は `WORKER_PREFIX=gemini-mcp-worker-dev` で分離）を起動
+3. 既定の依存関係と開発 CLI（`docker`, `docker compose`, `git`, `curl`, `jq`, `rg`, `openssh-client` 等）を含む worker イメージをビルド（定義変更時は自動再ビルド）し、非 root（`--user`）で子コンテナ `gemini-mcp-worker-<PJ>` を起動
 4. `data/runs/<PJ>/connect.yaml`（Gemini 登録情報）とログファイルを出力
 
 ### 4. Gemini に登録する
@@ -104,10 +97,10 @@ docker compose up -d --build
 | プロジェクトを追加 | `compose.yaml` の `volumes` に 1 行追記 → `docker compose up -d`（recreate） |
 | プロジェクトを外す | `data/runs/<PJ>/setting.json` を `enabled: false` にするか、mount を外す |
 | パスワード・設定を変える | `data/runs/<PJ>/setting.json`（`password` や `dockerSocket`）を編集（子コンテナが自動で作り直される） |
-| MCP アプリをカスタマイズ | `data/mcps/<PJ>/` を編集 → `docker restart gemini-mcp-worker-<PJ>`（開発時は `gemini-mcp-worker-dev-<PJ>`） |
+| MCP アプリをカスタマイズ | `data/mcps/<PJ>/` を編集 → `docker restart gemini-mcp-worker-<PJ>` |
 | ログを見る | `data/runs/<PJ>/YYYY-MM-DD-HH-MM.log`（子コンテナ起動ごとに新規ファイル。Docker 側ログも `10m`×5 でローテーション） |
-| ヘルス状態を見る | `docker ps`（本番 manager・子コンテナとも `/healthz` のヘルスチェックを設定済み） |
-| 構文チェック（開発時） | `npm --prefix manager run check` |
+| ヘルス状態を見る | `docker ps`（manager・子コンテナとも `/healthz` のヘルスチェックを設定済み） |
+| 構文チェック | ホスト: `npm --prefix manager run check`（コンテナ内は [docs/deployment.md](./docs/deployment.md) 参照） |
 | 全部停止 | `docker compose down`（manager が管理下の子コンテナもグレースフル停止する） |
 
 manager のコード変更は bind mount なので `docker compose restart manager` で反映される。
@@ -120,7 +113,7 @@ manager のコード変更は bind mount なので `docker compose restart manag
 - **Desktop Commander の権限**: 子コンテナ内のファイル操作・コマンド実行が何でもできる。`credentials.json`・`setting.json` はそのプロジェクトの全権限と同じ重みで扱うこと。
   子コンテナ側 OAuth ゲートでは任意で `GDM_REQUIRE_PKCE`・`GDM_ALLOWED_REDIRECT_URIS` による厳格化も可能（詳細は `worker/template/README.md`）。
 - Tailscale 用の `NET_ADMIN` / `/dev/net/tun` は cloudflared / `none` のみで運用する場合や `/dev/net/tun` が無い環境では `compose.yaml` から削除・コメントアウトしてよい。
-- manager は `docker.sock` 操作のため root で動く。開発時の編集作業は devcontainer の `vscode` ユーザーで行う。
+- manager は `docker.sock` 操作のため root で動く（`no-new-privileges:true` を付与済み）。
 
 ## 既知の制限・確認事項
 
@@ -137,7 +130,7 @@ manager のコード変更は bind mount なので `docker compose restart manag
 - [manager ガイド](./docs/manager.md) — `manager/` の構成・環境変数・ルーティング・トンネル管理
 - [worker ガイド](./docs/worker.md) — `worker/` のイメージ・起動スクリプト・OAuth ゲート・カスタマイズ
 - [data ガイド](./docs/data.md) — `data/` のファイルスキーマ・所有権・バックアップと削除
-- [DevContainer / Compose ガイド](./docs/devcontainer.md) — 本番/開発の差分・開発手順・トラブル対処
+- [デプロイ / Compose ガイド](./docs/deployment.md) — `compose.yaml` 構成・ローカル確認・複数インスタンス併存・トラブル対処
 - [セキュリティガイド](./docs/security.md) — 信頼境界・`docker.sock` リスクと制御・公開チェックリスト
 
 ## ライセンス
