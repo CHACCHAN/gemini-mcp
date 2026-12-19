@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { chmodSync, createWriteStream, readFileSync, statSync } from 'node:fs';
+import {
+  chmodSync, createWriteStream, existsSync, mkdirSync,
+  readdirSync, readFileSync, rmSync, statSync,
+} from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { config, publicBaseFor } from './config.mjs';
@@ -261,7 +264,7 @@ export async function startWorker(name, { setting, hash, owner }) {
     managerNetwork(),
     hostPath(join(config.mountsDir, name)),
     hostPath(join(config.mcpsDir, name)),
-    hostPath(join(config.runsDir, name)),
+    hostPath(join(config.runsDir, name, 'state')),
   ]);
   const { container, args } = buildWorkerRunArgs({
     name,
@@ -296,54 +299,179 @@ export async function stopWorker(container) {
   } catch { /* already gone */ }
 }
 
-// ---- logs: data/runs/<PJ>/YYYY-MM-DD-HH-MM.log（子コンテナ起動ごと）----
+// ---- logs: data/runs/<PJ>/logs/YYYY-MM-DD-HH-MM[...].log（サイズローテーション + 世代保持）----
 const pad = (n) => String(n).padStart(2, '0');
 
 export function logStamp(d) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}-${pad(d.getMinutes())}`;
 }
 
-export function streamWorkerLogs(container, runDir, startedAt, { tailAll = false, owner, onClose } = {}) {
+export function pruneLogs(logsDir, maxFiles, activeFile = '') {
+  if (!Number.isInteger(maxFiles) || maxFiles < 1) return;
+  let entries = [];
+  try { entries = readdirSync(logsDir, { withFileTypes: true }); } catch { return; }
+  const activeResolved = activeFile ? resolve(activeFile) : '';
+  const files = [];
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.endsWith('.log')) continue;
+    const full = join(logsDir, e.name);
+    let mtimeMs = 0;
+    try { mtimeMs = statSync(full).mtimeMs; } catch { continue; }
+    files.push({ full, resolved: resolve(full), mtimeMs, name: e.name });
+  }
+  if (files.length < maxFiles) return;
+  if (!activeResolved && files.length === maxFiles) return;
+  // 新しい順（mtimeMs 降順、同時刻はファイル名降順）で並べ、上限超過分を削除（activeFile は保護）
+  files.sort((a, b) => (b.mtimeMs - a.mtimeMs) || b.name.localeCompare(a.name));
+  // activeFile がまだ非同期 open 前でも 1 枠を必ず予約する
+  const nonActiveQuota = activeResolved ? Math.max(0, maxFiles - 1) : maxFiles;
+  let keptNonActive = 0;
+  for (const f of files) {
+    if (activeResolved && f.resolved === activeResolved) continue;
+    if (keptNonActive < nonActiveQuota) {
+      keptNonActive += 1;
+      continue;
+    }
+    try { rmSync(f.full, { force: true }); } catch { /* best effort */ }
+  }
+}
+
+export function streamWorkerLogs(
+  container,
+  logsDir,
+  startedAt,
+  {
+    tailAll = false,
+    owner,
+    onClose,
+    maxSizeBytes = config.logMaxSizeBytes,
+    maxFiles = config.logMaxFiles,
+    spawnFn = dockerSpawn,
+  } = {},
+) {
+  const effectiveOwner = owner || resolveWorkerOwner([logsDir, config.runsDir, config.rootDir]);
+  mkdirSync(logsDir, { recursive: true, mode: 0o700 });
+  try { chmodSync(logsDir, 0o700); } catch { /* best effort */ }
+  chownToOwner(logsDir, effectiveOwner);
+
   const when = new Date(startedAt);
-  const stamp = logStamp(Number.isNaN(when.getTime()) ? new Date() : when);
-  const file = join(runDir, `${stamp}.log`);
-  const effectiveOwner = owner || resolveWorkerOwner([runDir, config.runsDir, config.rootDir]);
-  const out = createWriteStream(file, { flags: 'a', mode: 0o600 });
-  out.on('open', () => {
-    try { chmodSync(file, 0o600); } catch { /* best effort */ }
-    chownToOwner(file, effectiveOwner);
-  });
+  const baseStamp = logStamp(Number.isNaN(when.getTime()) ? new Date() : when);
+  const limitBytes = Number.isFinite(maxSizeBytes) && maxSizeBytes > 0
+    ? maxSizeBytes
+    : config.logMaxSizeBytes;
+  const keepFiles = Number.isInteger(maxFiles) && maxFiles > 0
+    ? maxFiles
+    : config.logMaxFiles;
+
+  let seq = 0;
+  let currentFile = '';
+  let currentOut = null;
+  let currentSize = 0;
+  let closed = false;
+  let paused = false;
+
+  const nextLogPath = (initial) => {
+    if (initial) {
+      // 既存ファイルがサイズ上限未満なら追記、超過済みなら次番号を探す
+      let candidate = join(logsDir, `${baseStamp}.log`);
+      if (!existsSync(candidate)) return candidate;
+      try {
+        if (statSync(candidate).size < limitBytes) return candidate;
+      } catch { return candidate; }
+      while (true) {
+        seq += 1;
+        candidate = join(logsDir, `${baseStamp}-${seq}.log`);
+        if (!existsSync(candidate)) return candidate;
+        try {
+          if (statSync(candidate).size < limitBytes) return candidate;
+        } catch { return candidate; }
+      }
+    }
+    while (true) {
+      seq += 1;
+      const candidate = join(logsDir, `${baseStamp}-${seq}.log`);
+      if (!existsSync(candidate)) return candidate;
+    }
+  };
 
   const args = ['logs', '-f'];
   if (!tailAll) args.push('--tail', '0');
   args.push(container);
-  const proc = dockerSpawn(args);
+  const proc = spawnFn(args);
 
-  let closed = false;
+  const resumeInputs = () => {
+    if (!paused || closed) return;
+    paused = false;
+    try { proc.stdout?.resume(); } catch { /* ignore */ }
+    try { proc.stderr?.resume(); } catch { /* ignore */ }
+  };
+
+  const pauseInputs = () => {
+    if (paused || closed) return;
+    paused = true;
+    try { proc.stdout?.pause(); } catch { /* ignore */ }
+    try { proc.stderr?.pause(); } catch { /* ignore */ }
+  };
+
   const finish = (killProc) => {
     if (closed) return;
     closed = true;
     if (killProc && proc.exitCode === null && proc.signalCode === null) {
       try { proc.kill('SIGTERM'); } catch { /* ignore */ }
     }
-    try { out.end(); } catch { /* ignore */ }
+    try { currentOut?.end(); } catch { /* ignore */ }
     onClose?.();
   };
 
-  out.on('error', (err) => {
-    console.error(new Date().toISOString(), `[logs] ${container}: 書き込みエラー: ${err.message}`);
-    finish(true);
-  });
+  const openLogFile = (initial) => {
+    const file = nextLogPath(initial);
+    let seedSize = 0;
+    try { seedSize = statSync(file).size; } catch { seedSize = 0; }
+    const out = createWriteStream(file, { flags: 'a', mode: 0o600 });
+    out.on('open', () => {
+      try { chmodSync(file, 0o600); } catch { /* best effort */ }
+      chownToOwner(file, effectiveOwner);
+    });
+    out.on('error', (err) => {
+      console.error(new Date().toISOString(), `[logs] ${container}: 書き込みエラー: ${err.message}`);
+      finish(true);
+    });
+    out.on('drain', () => {
+      if (out === currentOut) resumeInputs();
+    });
 
-  proc.stdout.pipe(out, { end: false });
-  proc.stderr.pipe(out, { end: false });
+    const prevOut = currentOut;
+    currentFile = file;
+    currentOut = out;
+    currentSize = seedSize;
+    if (prevOut) {
+      try { prevOut.end(); } catch { /* ignore */ }
+    }
+    pruneLogs(logsDir, keepFiles, currentFile);
+  };
+
+  openLogFile(true);
+
+  const handleChunk = (chunk) => {
+    if (closed || !currentOut) return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (currentSize > 0 && currentSize + buf.length > limitBytes) {
+      openLogFile(false);
+    }
+    currentSize += buf.length;
+    const ok = currentOut.write(buf);
+    if (!ok) pauseInputs();
+  };
+
+  proc.stdout?.on('data', handleChunk);
+  proc.stderr?.on('data', handleChunk);
   proc.on('error', () => finish(false));
   proc.on('close', () => finish(false));
 
   return {
     proc,
-    file,
-    out,
+    get file() { return currentFile; },
+    get out() { return currentOut; },
     container,
     startedAt,
     isAlive: () => !closed && proc.exitCode === null && proc.signalCode === null,

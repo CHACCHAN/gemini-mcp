@@ -606,7 +606,7 @@ button{width:100%;padding:10px;font-size:15px;background:#222;color:#fff;border:
 <h1>${esc(DISPLAY_NAME)} へのアクセス許可</h1>
 <p><code>${esc(redirectHost)}</code> がこのコンテナのファイルとコマンドを操作できるようになります。</p>
 ${message ? `<p class="err">${esc(message)}</p>` : ''}
-<label for="pw">パスワード（<code>setting.json</code> の <code>password</code>）</label>
+<label for="pw">パスワード（<code>connect.yaml</code> の <code>password</code>）</label>
 <input id="pw" type="password" name="password" autocomplete="current-password" autofocus required>
 <input type="hidden" name="csrf_token" value="${esc(csrfToken)}">
 ${hidden}

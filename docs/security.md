@@ -54,11 +54,11 @@ Docker デーモンのソケット（`/var/run/docker.sock`）へアクセスで
 - **リダイレクト検証**: `/authorize` で `client_id` と `redirect_uri` を最優先検証（オープンリダイレクト防止、`userinfo` 付き URI 拒否）。`/token` でも `redirect_uri` の完全一致を必須化（RFC 6749 §4.1.3）。
 - **PKCE**: `code_challenge` がある場合は `S256` のみ許可。環境変数 `GDM_REQUIRE_PKCE=true` で PKCE を必須化可能。
 - **許可リダイレクト URI 制限**: `GDM_ALLOWED_REDIRECT_URIS` にカンマ区切りで許可リストを設定可能（未指定時は HTTPS およびループバック `localhost` / `*.localhost` / `127.0.0.1` / `[::1]` のみ許可）。
-- **CSRF・クリックジャッキング対策**: `POST /authorize` に Double-Submit CSRF クッキー（`gdm_csrf`, `HttpOnly; SameSite=Strict`, HTTPS 時は `Secure`）、`Origin` ヘッダ検証、`X-Frame-Options: DENY`、CSP（`form-action 'self'; frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff` を適用。
+- **CSRF・クリックジャッキング対策**: `POST /authorize` にサーバー側ワンタイム CSRF トークン（`clientId`・`redirectUri`・`state` へバインド、TTL 15 分）+ `SameSite=Lax` クッキー（存在時は一致検証）、`Sec-Fetch-Site: cross-site` 遮断、`Origin` ヘッダ検証、`X-Frame-Options: DENY`、CSP（`default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'`）、`Referrer-Policy: same-origin`、`X-Content-Type-Options: nosniff` を適用。
 - **ブルートフォース対策**: `/authorize`・`/token`・`/revoke` の認証失敗を IP 単位・全体単位でレート制限（15 分ウィンドウ）。
 - **秘密情報の保護**:
-  - `data/runs/<PJ>/` は `0o700`、`setting.json`・`credentials.json`・`connect.yaml`・`tokens.json`・ログファイルは `0o600` で原子的書き込み。
-  - `tokens.json` にはトークンの SHA-256 ハッシュのみ保存。リフレッシュトークンは使用ごとに回転（ローテーション）し、RFC 7009 `/revoke` による即時失効にも対応。
+  - `data/runs/<PJ>/`・`state/`・`logs/` は `0o700`、`setting.json`・`connect.yaml`・`state/credentials.json`・`state/tokens.json`・ログファイルは `0o600` で保護。子コンテナの `/data` には `state/` のみをマウントし、ログや設定ファイルとの分離を維持。
+  - `state/tokens.json` にはトークンの SHA-256 ハッシュのみ保存。リフレッシュトークンは使用ごとに回転（ローテーション）し、RFC 7009 `/revoke` による即時失効にも対応。
   - Tailscale の認証キーはコマンドライン引数ではなく `0o600` 一時ファイル経由（`--auth-key=file:`）で渡し、`/proc/<pid>/cmdline` からの漏洩を防止。
 
 ## 公開前チェックリスト

@@ -49,7 +49,9 @@
 | `SCAN_INTERVAL_MS` | `15000` | `1000..86400000` の整数 | 定期 `reconcile` 間隔（ミリ秒）。 |
 | `DOCKER_TIMEOUT_MS` | `30000` | `1000..600000` の整数 | `docker` CLI コマンド実行タイムアウト（ミリ秒、イメージビルドは除く）。 |
 | `STOP_TIMEOUT_SEC` | `5` | `1..60` の整数 | `docker stop -t` のグレースフル停止待機秒数。 |
-| `TZ` | コンテナ既定 | タイムゾーン文字列（例: `Asia/Tokyo`） | ログファイル名（`YYYY-MM-DD-HH-MM.log`）の時刻と、worker コンテナへの `-e TZ=` 引き継ぎに使用。 |
+| `LOG_MAX_SIZE_MB` | `10` | `1..1024` の整数 | `data/runs/<PJ>/logs/` における 1 ログファイルあたりのローテーション上限サイズ（MiB）。 |
+| `LOG_MAX_FILES` | `5` | `1..100` の整数 | `data/runs/<PJ>/logs/` に保持するログファイル世代数の上限（超過分は古い順に自動削除）。 |
+| `TZ` | コンテナ既定 | タイムゾーン文字列（例: `Asia/Tokyo`） | `logs/YYYY-MM-DD-HH-MM.log` の時刻と、worker コンテナへの `-e TZ=` 引き継ぎに使用。 |
 
 ### プロジェクト名制約（`isValidProjectName`）
 
@@ -70,7 +72,7 @@
   - **定期スキャン**: `SCAN_INTERVAL_MS`（既定 15 秒）ごとの `setInterval`（`.unref()`）。
   - **ファイル監視（500ms デバウンス）**:
     - `data/mounts/` の変更。
-    - `data/runs/`（`recursive: true`）のうち `setting.json` と `credentials.json` の変更のみを対象とし、`.log` / `tokens.json` / `connect.yaml` / `tailscale/*` 更新による無駄な再スキャンを抑制します。
+    - `data/runs/`（`recursive: true`）のうち `setting.json` と `state/credentials.json` の変更のみを対象とし、`logs/` / `tokens.json` / `connect.yaml` / `tailscale/*` 更新による無駄な再スキャンを抑制します。
 - 実行中の `reconcilePromise` がある間に新しいトリガーが来た場合は `reconcilePending = true` を立て、完了直後に 1 回だけ再実行します（イベントの取りこぼしと多重実行の両方を防止）。
 
 ### 2. Reconcile 処理フローと耐障害性
@@ -81,7 +83,7 @@
    - Docker デーモン一時障害時は空配列を返さず例外送出して reconcile を中断し、稼働中の `proxyState.workers` ルーティングを維持します。
 2. 各プロジェクトに対して `ensureProject(name)` を実行します。
    - `setting.json` は `ENOENT` のときのみ自動生成します。編集途中の JSON 構文エラーなどは `readJsonStrict()` が例外を投げ、設定ファイルを上書き破壊せず `erroredProjects` に記録して**既存の稼働中コンテナとプロキシ経路を維持**します。
-   - `setting.json`・`credentials.json`・`connect.yaml` はすべて一時ファイル作成 → `chmod 0o600` → `chown` → `renameSync` で原子的に書き込みます。`connect.yaml` の値は `JSON.stringify` で YAML 1.2 安全にクォートされます。
+   - `setting.json`・`state/credentials.json`・`connect.yaml` はすべて一時ファイル作成 → `chmod 0o600` → `chown` → `renameSync` で原子的に書き込みます。`connect.yaml` の値は `JSON.stringify` で YAML 1.2 安全にクォートされます。旧フラット配置（`runs/<PJ>/{credentials.json,tokens.json,*.log}`）がある場合は起動時に `state/`・`logs/` へ自動移行します。
    - `data/mcps/<PJ>/` が未作成のときのみ `worker/template/` を一時ディレクトリへコピー・所有者変更してから `renameSync` で原子的に配置します（シンボリックリンク先への `chown` はスキップ）。
    - `enabled: false` または `data/mounts/<PJ>` が削除されたプロジェクトのコンテナ、および重複コンテナは `Promise.allSettled` で並列停止します。
 3. 新規作成・再作成が必要なプロジェクトが 1 つ以上ある場合のみ、バッチあたり 1 回だけ `ensureWorkerImage()` を実行します。
@@ -97,6 +99,7 @@
 - `workerOwner`（`${uid}:${gid}`）
 - `workerPort`, `workerImage`, `tz`
 - `workerMemory`, `workerCpus`, `workerPidsLimit`
+- `dataLayout`（`'v2-state'` — `state/` 分離マウントへの自動再作成を保証）
 
 ### 4. worker イメージ自動ビルド判定（`workerBuildHash`）
 
@@ -114,9 +117,9 @@
   - 必ず非 root `--user ${uid}:${gid}` を指定（`uid <= 0` は拒否）。
   - `--init`、`--restart unless-stopped`、`--security-opt no-new-privileges:true`、`--log-opt max-size=10m`、`--log-opt max-file=5` を付与。
   - `setting.dockerSocket === true` の場合のみ `-v /var/run/docker.sock:/var/run/docker.sock` と、ホスト側ソケットの GID に対する `--group-add ${sockGid}` を付与。
-  - ホストパスは `selfInspect()` のマウント情報から最長一致で逆引き（DooD）。
+  - ホストパスは `selfInspect()` のマウント情報から最長一致で逆引き（DooD）。子コンテナの `/data` には `data/runs/<PJ>/state` のみをマウントします。
 - **ログ記録（`streamWorkerLogs`）**:
-  - `docker logs -f` を `data/runs/<PJ>/YYYY-MM-DD-HH-MM.log`（`0o600`、worker 所有者）へ追記。`WriteStream` の `error` と `proc` の `close` で FD を確実にクローズします。
+  - `docker logs -f` を `data/runs/<PJ>/logs/YYYY-MM-DD-HH-MM[...].log`（`0o600`、worker 所有者）へ書き込みます。1 ファイルが `LOG_MAX_SIZE_MB`（既定 10 MiB）を超えると `<stamp>-1.log`, `<stamp>-2.log`, ... へローテーションし、起動時およびローテーションごとに `LOG_MAX_FILES`（既定 5）を超える古い `*.log` を自動削除します（`WriteStream` の `error` と `proc` の `close` で FD を確実にクローズ）。
 - **停止（`stopWorker` / `shutdown`）**:
   - `docker stop -t <STOP_TIMEOUT_SEC>` で `SIGTERM` を渡してから `docker rm -f` を実行するため、worker 側 `auth-server.mjs` の `tokens.json` 保存猶予が確保されます。
   - manager の `SIGINT`/`SIGTERM` 時には、進行中 reconcile 完了待ち（最大 10 秒）→ トンネル停止 → 管理下 worker の並列停止 → ログストリーム全停止 → プロキシクローズ（`closeAllConnections`）の順で終了します。

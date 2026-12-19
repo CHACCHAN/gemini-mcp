@@ -12,7 +12,7 @@
 ## 公開方式と非 root 実行
 
 - **サブドメイン方式（デフォルト）**: `https://<PJ>.<PUBLIC_HOSTNAME>/mcp`（ローカル確認時は `http://<PJ>.localhost:8080/mcp`）で公開されます。manager で `ROUTING_MODE=path` を指定した場合はパスベース（`/<PJ>/mcp`）で動作します。
-- **非 root 実行**: 子コンテナは非 root ユーザー（デフォルト UID/GID `1000`、またはホスト側 UID/GID）で実行されます。`data/runs/<PJ>/` と `data/mcps/<PJ>/` の所有者は manager が合わせており、`tokens.json` の保存やカスタムパッケージのインストールも非 root のまま安全に動作します。
+- **非 root 実行**: 子コンテナは非 root ユーザー（デフォルト UID/GID `1000`、またはホスト側 UID/GID）で実行されます。子コンテナの `/data` には `data/runs/<PJ>/state` のみがマウントされ、`data/runs/<PJ>/state` と `data/mcps/<PJ>/` の所有者は manager が合わせています。OAuth 認可画面では `data/runs/<PJ>/connect.yaml` の `password` を入力し、`tokens.json` の保存やカスタムパッケージのインストールも非 root のまま安全に動作します。
 
 ## 依存関係の解決
 

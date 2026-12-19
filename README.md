@@ -37,7 +37,7 @@ flowchart LR
 | `worker/` | 子コンテナ用イメージ定義（`Dockerfile`・`start.sh`）と MCP アプリひな形（`template/`） |
 | `data/mounts/<PJ>/` | compose でマウントする対象プロジェクト（ここにある数だけ MCP が稼働する） |
 | `data/mcps/<PJ>/` | プロジェクトごとの MCP アプリ。子コンテナの `/app` にマウント。初回は `worker/template/` から自動生成後に自由編集 |
-| `data/runs/<PJ>/` | 永続状態（manager は消さない）: `setting.json`・`credentials.json`・`connect.yaml`・`tokens.json`・`YYYY-MM-DD-HH-MM.log` |
+| `data/runs/<PJ>/` | 永続データ（manager は消さない）: `setting.json`・`connect.yaml`・`state/`（`credentials.json`・`tokens.json`、子コンテナの `/data`）・`logs/`（サイズローテーション付きログ） |
 | `manager.env` | manager 設定（`manager.env.example` をコピー。gitignore 済み） |
 
 ## 使い方
@@ -92,7 +92,7 @@ docker compose up -d --build
 ### 4. Gemini に登録する
 
 `data/runs/<PJ>/connect.yaml` の `serverUrl`・`clientId`・`clientSecret` を Gemini のカスタムMCPに入力する。
-認可画面が開いたら `password`（`setting.json` の値）を入力する。
+認可画面が開いたら `connect.yaml` の `password`（`setting.json` の `password` と同期）を入力する。
 
 ## 運用
 
@@ -102,7 +102,7 @@ docker compose up -d --build
 | プロジェクトを外す | `data/runs/<PJ>/setting.json` を `enabled: false` にするか、mount を外す |
 | パスワード・設定を変える | `data/runs/<PJ>/setting.json`（`password` や `dockerSocket`）を編集（子コンテナが自動で作り直される） |
 | MCP アプリをカスタマイズ | `data/mcps/<PJ>/` を編集 → `docker restart gemini-mcp-worker-<PJ>` |
-| ログを見る | `data/runs/<PJ>/YYYY-MM-DD-HH-MM.log`（子コンテナ起動ごとに新規ファイル。Docker 側ログも `10m`×5 でローテーション） |
+| ログを見る | `data/runs/<PJ>/logs/YYYY-MM-DD-HH-MM.log`（既定 `10MB`×5 でローテーション・自動削除、`LOG_MAX_SIZE_MB`/`LOG_MAX_FILES` で調整可。Docker 側も `10m`×5） |
 | ヘルス状態を見る | `docker ps`（manager・子コンテナとも `/healthz` のヘルスチェックを設定済み） |
 | 構文チェック | ホスト: `npm --prefix manager run check`（コンテナ内は [docs/deployment.md](./docs/deployment.md) 参照） |
 | 全部停止 | `docker compose down`（manager が管理下の子コンテナもグレースフル停止する） |

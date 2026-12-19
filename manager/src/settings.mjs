@@ -8,6 +8,10 @@ import { config, isValidProjectName, publicBaseFor } from './config.mjs';
 
 const DEFAULT_WORKER_UID = 1000;
 const DEFAULT_WORKER_GID = 1000;
+const LEGACY_STATE_FILES = ['credentials.json', 'tokens.json'];
+
+export const stateDirFor = (runDir) => join(runDir, 'state');
+export const logsDirFor = (runDir) => join(runDir, 'logs');
 
 function assertSafeChild(parentDir, name) {
   if (!isValidProjectName(name)) {
@@ -116,6 +120,43 @@ function sanitizeDisplayName(val, fallback) {
   return clean || fallback;
 }
 
+// 旧フラット配置（data/runs/<PJ>/{credentials.json,tokens.json,*.log}）を
+// state/ と logs/ へ安全に自動移行する
+function migrateLegacyRunLayout(name, runDir, stateDir, logsDir, owner) {
+  for (const file of LEGACY_STATE_FILES) {
+    const src = join(runDir, file);
+    const dst = join(stateDir, file);
+    if (!existsSync(src) || existsSync(dst)) continue;
+    try {
+      renameSync(src, dst);
+      try { chmodSync(dst, 0o600); } catch { /* best effort */ }
+      chownToOwner(dst, owner);
+      console.log(`[settings] ${name}: ${file} を state/${file} へ移行しました`);
+    } catch (e) {
+      console.warn(`[settings] ${name}: ${file} の移行に失敗: ${e.message}`);
+    }
+  }
+
+  let entries = [];
+  try { entries = readdirSync(runDir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.endsWith('.log')) continue;
+    const src = join(runDir, e.name);
+    let dst = join(logsDir, e.name);
+    if (existsSync(dst)) {
+      const stem = e.name.slice(0, -4);
+      let idx = 1;
+      while (existsSync(join(logsDir, `${stem}-legacy-${idx}.log`))) idx += 1;
+      dst = join(logsDir, `${stem}-legacy-${idx}.log`);
+    }
+    try {
+      renameSync(src, dst);
+      try { chmodSync(dst, 0o600); } catch { /* best effort */ }
+      chownToOwner(dst, owner);
+    } catch { /* best effort */ }
+  }
+}
+
 // data/mounts/ 直下のディレクトリ＝対象プロジェクト候補（ドットファイル・予約名・不正名は除外）
 export function listProjects() {
   let entries = [];
@@ -130,12 +171,18 @@ export function listProjects() {
 export function ensureProject(name) {
   const mountDir = assertSafeChild(config.mountsDir, name);
   const runDir = assertSafeChild(config.runsDir, name);
+  const stateDir = stateDirFor(runDir);
+  const logsDir = logsDirFor(runDir);
   const mcpDir = assertSafeChild(config.mcpsDir, name);
   const owner = resolveWorkerOwner([mountDir, config.runsDir, config.rootDir]);
 
-  mkdirSync(runDir, { recursive: true, mode: 0o700 });
-  try { chmodSync(runDir, 0o700); } catch { /* best effort */ }
-  chownToOwner(runDir, owner);
+  for (const dir of [runDir, stateDir, logsDir]) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try { chmodSync(dir, 0o700); } catch { /* best effort */ }
+    chownToOwner(dir, owner);
+  }
+
+  migrateLegacyRunLayout(name, runDir, stateDir, logsDir, owner);
 
   // setting.json: ユーザーが編集する設定。初回（ENOENT）のみ manager が自動生成する
   const settingPath = join(runDir, 'setting.json');
@@ -166,9 +213,9 @@ export function ensureProject(name) {
     }
   }
 
-  // credentials.json: 子コンテナの OAuth ゲートが読む。
+  // state/credentials.json: 子コンテナ（/data = state/）の OAuth ゲートが読む。
   // clientId/clientSecret は保持し、password は setting.json に同期する
-  const credPath = join(runDir, 'credentials.json');
+  const credPath = join(stateDir, 'credentials.json');
   const prev = readJsonStrict(credPath) || {};
   const credentials = {
     clientId: (typeof prev.clientId === 'string' && prev.clientId) || randomBytes(9).toString('base64url'),
@@ -201,14 +248,15 @@ export function ensureProject(name) {
     chownToOwner(mcpDir, owner);
   }
 
-  return { name, setting, credentials, runDir, mcpDir, owner };
+  return { name, setting, credentials, runDir, stateDir, logsDir, mcpDir, owner };
 }
 
-// 子コンテナの作り直し判定に使うハッシュ（設定・公開URL・実行環境が変わったら再作成）
+// 子コンテナの作り直し判定に使うハッシュ（設定・公開URL・実行環境・マウント構造が変わったら再作成）
 export function configHash(name, setting, credentials, owner) {
   const effectiveOwner = owner || resolveWorkerOwner([config.runsDir, config.rootDir]);
   return createHash('sha256')
     .update(JSON.stringify({
+      dataLayout: 'v2-state',
       displayName: setting.displayName,
       enabled: setting.enabled,
       dockerSocket: Boolean(setting.dockerSocket),

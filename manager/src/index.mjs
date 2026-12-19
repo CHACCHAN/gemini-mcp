@@ -1,7 +1,7 @@
 import { mkdirSync, watch } from 'node:fs';
 import { basename, join } from 'node:path';
 import { config, isValidProjectName } from './config.mjs';
-import { listProjects, ensureProject, configHash, writeConnectYaml, chownToDirOwner } from './settings.mjs';
+import { listProjects, ensureProject, configHash, writeConnectYaml, chownToDirOwner, logsDirFor } from './settings.mjs';
 import {
   ensureWorkerImage, listManaged, inspectWorker,
   startWorker, startStoppedWorker, stopWorker, streamWorkerLogs,
@@ -28,7 +28,8 @@ function ensureLogStream(name, container, startedAt, tailAll, owner) {
   const existing = logStreams.get(name);
   if (existing && existing.isAlive() && existing.container === container) return;
   stopLogStream(name);
-  const s = streamWorkerLogs(container, join(config.runsDir, name), startedAt, {
+  const logsDir = logsDirFor(join(config.runsDir, name));
+  const s = streamWorkerLogs(container, logsDir, startedAt, {
     tailAll,
     owner,
     onClose: () => {
@@ -234,8 +235,11 @@ async function main() {
   try {
     registerWatcher('mounts', watch(config.mountsDir, scheduleReconcile));
     registerWatcher('runs', watch(config.runsDir, { recursive: true }, (_event, filename) => {
-      // .log / tokens.json / connect.yaml / tailscale/* 等での無駄な再スキャンを防ぐ
-      if (!filename || !WATCHED_RUN_FILES.has(basename(String(filename)))) return;
+      // logs/・tokens.json・connect.yaml・tailscale/* 等での無駄な再スキャンを防ぐ
+      if (!filename) return;
+      const rel = String(filename).replace(/\\/g, '/');
+      if (rel.includes('/logs/') || rel.startsWith('logs/')) return;
+      if (!WATCHED_RUN_FILES.has(basename(rel))) return;
       scheduleReconcile();
     }));
   } catch (e) {

@@ -25,7 +25,7 @@ flowchart LR
   end
 
   subgraph Worker["子コンテナ {PJ} (非 root)"]
-    Auth["OAuth 2.1 ゲート :8790\n/data = data/runs/{PJ}"]
+    Auth["OAuth 2.1 ゲート :8790\n/data = data/runs/{PJ}/state"]
     SG["SuperGateway :8791\nStreamable HTTP / SSE"]
     DC["Desktop Commander\n/workspace = data/mounts/{PJ}\n/app = data/mcps/{PJ}"]
   end
@@ -48,7 +48,7 @@ flowchart LR
 | `worker/` | 子コンテナイメージ定義（`Dockerfile`, `.dockerignore`, `start.sh`）とアプリひな形（`template/`） |
 | `data/mounts/<PJ>/` | 対象プロジェクトの bind mount 先（ディレクトリ名がプロジェクト名 `<PJ>` になる） |
 | `data/mcps/<PJ>/` | プロジェクト別 MCP アプリ（`/app` にマウント。初回のみ `worker/template/` から生成） |
-| `data/runs/<PJ>/` | プロジェクト別の永続設定・認証情報・トークン・起動ログ（`/data` にマウント） |
+| `data/runs/<PJ>/` | プロジェクト別の永続設定・接続情報・内部状態・ログ（`state/` のみを子コンテナの `/data` にマウント、`logs/` は自動ローテーション） |
 | `docs/` | 本ドキュメント群 |
 | `LICENSE` | MIT ライセンス |
 

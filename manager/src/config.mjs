@@ -104,6 +104,8 @@ export const config = {
   scanIntervalMs: positiveInt('SCAN_INTERVAL_MS', 15000, { min: 1000, max: 86_400_000 }),
   dockerTimeoutMs: positiveInt('DOCKER_TIMEOUT_MS', 30000, { min: 1000, max: 600_000 }),
   stopTimeoutSec: positiveInt('STOP_TIMEOUT_SEC', 5, { min: 1, max: 60 }),
+  logMaxSizeBytes: positiveInt('LOG_MAX_SIZE_MB', 10, { min: 1, max: 1024 }) * 1024 * 1024,
+  logMaxFiles: positiveInt('LOG_MAX_FILES', 5, { min: 1, max: 100 }),
 };
 
 // プロジェクト名（data/mounts/ のディレクトリ名）は URL / サブドメインと Docker コンテナ名に使う

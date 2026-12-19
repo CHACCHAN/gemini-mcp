@@ -68,7 +68,7 @@ worker/
 
 ### マウントポイント・`WORKDIR`・`HEALTHCHECK`
 
-- 実行時マウント: `/workspace`（対象プロジェクト `data/mounts/<PJ>`）、`/app`（MCP アプリ `data/mcps/<PJ>`）、`/data`（認証情報・トークン `data/runs/<PJ>`）。
+- 実行時マウント: `/workspace`（対象プロジェクト `data/mounts/<PJ>`）、`/app`（MCP アプリ `data/mcps/<PJ>`）、`/data`（認証情報・トークン `data/runs/<PJ>/state` のみ）。
 - `WORKDIR /workspace`、`ENTRYPOINT ["/opt/worker/start.sh"]`。
 - `HEALTHCHECK`（`--interval=30s --timeout=5s --start-period=30s --retries=3`）: Node.js 組み込み `fetch` + `AbortSignal.timeout(4000)` で `http://127.0.0.1:${GDM_AUTH_PORT:-8790}/healthz` を検証します（`curl` 非依存）。
 
@@ -141,7 +141,7 @@ Node.js 標準モジュールのみ（外部依存ゼロ）で実装された OA
 | パス | メソッド | 役割 |
 | --- | --- | --- |
 | `/mcp`, `/mcp/*` | 任意 | Bearer トークン検証後、`127.0.0.1:${GDM_GATEWAY_PORT}` へプロキシ。未認証・失効時は RFC 9728 の `WWW-Authenticate`（`resource_metadata` 含む）付き `401` |
-| `/authorize` | `GET`, `POST` | パスワード認可画面の表示と認可コード発行（CSRF 保護・レート制限付き） |
+| `/authorize` | `GET`, `POST` | パスワード認可画面（`connect.yaml` の `password` を入力）の表示と認可コード発行（CSRF 保護・レート制限付き） |
 | `/token` | `POST` | `authorization_code`（PKCE `S256` 検証・`redirect_uri` 完全一致必須）および `refresh_token`（回転式）のトークン発行 |
 | `/revoke` | `POST` | RFC 7009 トークン失効（クライアント認証必須、access / refresh 両対応） |
 | `/.well-known/oauth-protected-resource` (`+ /mcp`) | `GET`, `HEAD`, `OPTIONS` | RFC 9728 Protected Resource Metadata（CORS 許可） |
@@ -158,9 +158,9 @@ Node.js 標準モジュールのみ（外部依存ゼロ）で実装された OA
   - PKCE は `S256` のみサポート（`code_challenge` 形式検証あり、`code_challenge_method` 単独指定は拒否）。`GDM_REQUIRE_PKCE=true` で必須化できます。
   - すべてのシークレット・パスワード・トークン比較は SHA-256 ダイジェスト経由の `crypto.timingSafeEqual` で定数時間比較します。
 - **CSRF 保護・レスポンスヘッダ**:
-  - `GET /authorize` で `gdm_csrf` クッキー（`HttpOnly; SameSite=Strict; Max-Age=900`、HTTPS 時は `Secure`、`Path` はサブドメイン時 `/authorize`・パス方式時 `/<PJ>/authorize`）と隠しフィールド `csrf_token` を発行します。
-  - `POST /authorize` ではパスワード検証や失敗カウント加算の**前**に `Origin` ヘッダ（送信時）と二重送信トークンを検証し、不正時は `403` を返してクロスサイトからのレート制限 DoS を防ぎます。
-  - 認可画面に `X-Frame-Options: DENY`・`Content-Security-Policy`（`form-action 'self'; frame-ancestors 'none'`）・`Referrer-Policy: no-referrer`、全レスポンスに `X-Content-Type-Options: nosniff` を付与します。
+  - `GET /authorize` でサーバー側インメモリ `csrfTokens`（最大 500 件、TTL 900 秒、`client_id` / `redirect_uri` / `state` に紐付け）にトークンを発行し、隠しフィールド `csrf_token` と `gdm_csrf` クッキー（`HttpOnly; SameSite=Lax; Max-Age=900`、HTTPS 時は `Secure`、`Path` はサブドメイン時 `/authorize`・パス方式時 `/<PJ>/authorize`）を返します。
+  - `POST /authorize` ではパスワード検証や失敗カウント加算の**前**に `Sec-Fetch-Site: cross-site`・`Origin`・サーバー側 `csrfTokens`（およびクッキー送信時の一致）を検証し、不正時は理由コード付きログを出して `403` を返します（WebView 等のクッキー非送信環境でもサーバー側トークンとオリジン検証が通れば認可可能です）。
+  - 認可画面に `X-Frame-Options: DENY`・`Content-Security-Policy`（`default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'` — OAuth 2.0 の多段コールバックリダイレクトを Chromium が遮断しないよう `form-action` は未指定）・`Referrer-Policy: same-origin`、全レスポンスに `X-Content-Type-Options: nosniff` を付与します。
 - **レート制限・入力防御**:
   - 信頼するクライアント IP は manager の `proxy.mjs` が上書き設定する `X-Real-IP` → `X-Forwarded-For` → `socket.remoteAddress`（`::ffff:` 正規化）の順で取得します。
   - `/authorize` は 15 分間に IP あたり 5 回・全体 20 回で `429`、`/token`・`/revoke` のクライアント認証失敗は IP あたり 20 回・全体 100 回で `429`（`Retry-After: 60`）を返します。期限切れエントリは定期的に掃除され、キー数・認可コード数・トークン数はいずれも上限 `1000` でバウンドされます。

@@ -18,7 +18,7 @@
 | `volumes` | `.:/gemini-mcp`, `/var/run/docker.sock:/var/run/docker.sock` | DooD パス逆引きと Docker デーモン制御。対象プロジェクトを `/gemini-mcp/data/mounts/<PJ>` に追記 |
 | `cap_add` / `devices` | `NET_ADMIN`, `/dev/net/tun` | Tailscale 用（`cloudflare` / `none` のみ、または `/dev/net/tun` が無い環境では削除・コメントアウト可） |
 | `healthcheck` | `node -e` で `http://127.0.0.1:${PROXY_PORT:-8080}/healthz` を 30s 間隔確認 | `curl` 不要で manager プロキシの死活監視を実施 |
-| `logging` | `json-file`（`max-size: 10m`, `max-file: 5`） | コンテナログの無制限肥大化を防止 |
+| `logging` | `json-file`（`max-size: 10m`, `max-file: 5`） | Docker 側コンテナログの無制限肥大化を防止（プロジェクト別の永続ログ `data/runs/<PJ>/logs/` も `LOG_MAX_SIZE_MB` × `LOG_MAX_FILES` で自動ローテーション・世代削除） |
 | `networks.default` | `gemini-mcp-net` | manager と子コンテナが通信する内部ネットワーク |
 
 ## 起動と運用のワークフロー
