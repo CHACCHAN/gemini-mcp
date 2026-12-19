@@ -574,19 +574,17 @@ function renderAuthorizePage(res, p, { publicUrl, csrfToken, message = '', statu
   const hidden = AUTH_FIELDS
     .map((k) => (p.get(k) != null ? `<input type="hidden" name="${k}" value="${esc(p.get(k))}">` : ''))
     .join('');
-  let redirectHost = '?';
-  let formAction = "form-action 'self'";
-  try {
-    const ru = new URL(p.get('redirect_uri'));
-    redirectHost = ru.host;
-    if (ru.origin && ru.origin !== 'null') formAction = `form-action 'self' ${ru.origin}`;
-  } catch { /* fallback to 'self' */ }
+  const redirectHost = (() => { try { return new URL(p.get('redirect_uri')).host; } catch { return '?'; } })();
+  // Omit CSP `form-action`: Chromium enforces `form-action` across the entire
+  // redirect chain after a form POST (e.g. oauth-redirect.googleusercontent.com
+  // -> gemini.google.com), which breaks multi-hop OAuth 2.0 client callbacks.
+  // `base-uri 'none'` + zero JS protects the relative form action.
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
-    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; ${formAction}; frame-ancestors 'none'; base-uri 'none'`,
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
     'Referrer-Policy': 'same-origin',
     'Set-Cookie': buildCsrfCookie(csrfToken, publicUrl),
   });
@@ -769,17 +767,20 @@ async function handleToken(req, res) {
     const entry = codes.get(code);
     codes.delete(code); // single use, even on failure
     if (!entry || entry.exp <= now() || !safeEqual(entry.clientId, creds.clientId)) {
+      log('token: authorization_code rejected (code expired or unknown)');
       return send(res, 400, { error: 'invalid_grant', error_description: 'code expired or unknown' });
     }
     // RFC 6749 §4.1.3: redirect_uri is always required in /authorize, so it MUST
     // be present and identical in the token request.
     if (p.get('redirect_uri') !== entry.redirectUri) {
+      log('token: authorization_code rejected (redirect_uri mismatch)');
       return send(res, 400, { error: 'invalid_grant', error_description: 'redirect_uri mismatch' });
     }
     if (entry.challenge) {
       const verifier = p.get('code_verifier') || '';
       const computed = createHash('sha256').update(verifier).digest('base64url');
       if (!verifier || !safeEqual(computed, entry.challenge)) {
+        log('token: authorization_code rejected (PKCE verification failed)');
         return send(res, 400, { error: 'invalid_grant', error_description: 'PKCE verification failed' });
       }
     }
@@ -799,6 +800,7 @@ async function handleToken(req, res) {
     return send(res, 200, issueTokens(entry.clientId, entry.scope));
   }
 
+  log(`token: rejected (unsupported_grant_type: ${String(grant || '').slice(0, 40)})`);
   return send(res, 400, { error: 'unsupported_grant_type' });
 }
 
