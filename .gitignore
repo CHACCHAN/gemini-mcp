@@ -1,0 +1,21 @@
+# Runtime project mounts, generated MCP apps, and persistent state/secrets
+mcps/*
+!mcps/.gitkeep
+mounts/*
+!mounts/.gitkeep
+runs/*
+!runs/.gitkeep
+
+# Local environment & secret files
+manager.env
+manager.env.*
+!manager.env.example
+.env
+.env.*
+
+# Dependencies, logs, and OS/editor noise
+node_modules/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

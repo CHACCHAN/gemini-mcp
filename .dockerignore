@@ -1,0 +1,15 @@
+# Exclude mounted projects, generated worker apps, runtime secrets/logs, and local files
+.git
+.gitignore
+mounts
+mcps
+runs
+manager.env
+manager.env.*
+.env
+.env.*
+**/node_modules
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

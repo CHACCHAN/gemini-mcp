@@ -1,0 +1,4 @@
+# Build context is manager/; only include files copied by worker.Dockerfile
+*
+!worker/start.sh
+!template/package.json
