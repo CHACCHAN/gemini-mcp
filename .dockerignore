@@ -6,6 +6,8 @@ manager.env
 manager.env.*
 .env
 .env.*
+compose.yaml
+compose.yaml.example
 **/node_modules
 *.log
 *.tmp

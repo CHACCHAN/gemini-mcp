@@ -32,7 +32,7 @@ flowchart LR
 
 | パス | 役割 |
 | --- | --- |
-| `compose.yaml` | Docker Compose 定義（manager を起動） |
+| `compose.yaml` | Docker Compose 定義（`compose.yaml.example` をコピー。gitignore 済み） |
 | `manager/` | manager 本体（`Dockerfile` + `src/`、Node.js・依存なし・`cloudflared`/`tailscale` 同梱） |
 | `worker/` | 子コンテナ用イメージ定義（`Dockerfile`・`start.sh`）と MCP アプリひな形（`template/`） |
 | `data/mounts/<PJ>/` | compose でマウントする対象プロジェクト（ここにある数だけ MCP が稼働する） |
@@ -61,7 +61,11 @@ cp manager.env.example manager.env
 - **任意設定**: 子コンテナの Docker ソケット既定値（`WORKER_DOCKER_SOCK=true`）、実行 UID/GID（`WORKER_UID`/`WORKER_GID`）、
   リソース制限（`WORKER_MEMORY`・`WORKER_CPUS`・`WORKER_PIDS_LIMIT`）等は `manager.env.example` を参照。
 
-### 2. 対象プロジェクトをマウントする
+### 2. compose.yaml を作り、対象プロジェクトをマウントする
+
+```sh
+cp compose.yaml.example compose.yaml
+```
 
 `compose.yaml` の `volumes` に追加:
 

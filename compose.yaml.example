@@ -1,3 +1,5 @@
+# gemini-mcp Compose 設定ひな形
+# このファイルを「compose.yaml」にコピーして編集する（compose.yaml は .gitignore 済み）
 services:
   manager:
     build:

@@ -101,7 +101,7 @@ password: "..."
 
 ### バックアップと移行
 
-- 最小限のバックアップ対象: `manager.env`・`compose.yaml`・`data/runs/<PJ>/{setting.json,credentials.json}`・カスタマイズ済みの `data/mcps/<PJ>/`（`node_modules` は除外可）。
+- 最小限のバックアップ対象: `manager.env`・`compose.yaml`（いずれも `.gitignore` 済み）・`data/runs/<PJ>/{setting.json,credentials.json}`・カスタマイズ済みの `data/mcps/<PJ>/`（`node_modules` は除外可）。
 - `credentials.json` と `tokens.json` を一緒に移行すれば、Gemini 側の再登録・再認可なしで継続利用できます。
 - 秘密情報を含むため、バックアップ媒体は暗号化・権限保護（`0600`）してください。
 

@@ -63,7 +63,7 @@ Docker デーモンのソケット（`/var/run/docker.sock`）へアクセスで
 
 ## 公開前チェックリスト
 
-- [ ] `manager.env` が `.gitignore` で除外されており、トークンがリポジトリにコミットされていないこと。
+- [ ] `manager.env` と `compose.yaml` が `.gitignore` で除外されており、トークンやローカルパスがリポジトリにコミットされていないこと。
 - [ ] `compose.yaml` の `ports` を不要に `0.0.0.0:8080` で公開していないこと（ローカル確認のみ `127.0.0.1:8080:8080`）。
 - [ ] Docker 操作が不要なプロジェクトで `setting.json` の `"dockerSocket": false`（または `WORKER_DOCKER_SOCK=false`）を設定していること。
 - [ ] 外部公開時は `PUBLISH_MODE=cloudflare` + `ROUTING_MODE=subdomain`（ワイルドカード `*.<PUBLIC_HOSTNAME>`）または `tailscale` + `ROUTING_MODE=path` で HTTPS 終端されていること。

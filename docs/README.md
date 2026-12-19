@@ -9,7 +9,7 @@
 | [manager.md](./manager.md) | `manager/` | manager 本体（reconcile、リバースプロキシ、Docker 制御、トンネル管理、環境変数リファレンス） |
 | [worker.md](./worker.md) | `worker/` | worker イメージ、`start.sh`、OAuth ゲート + SuperGateway テンプレート、プロジェクト別カスタマイズ |
 | [data.md](./data.md) | `data/` | `mounts/`・`mcps/`・`runs/` の役割、各種設定・認証ファイルのスキーマ、所有権・バックアップ手順 |
-| [deployment.md](./deployment.md) | `compose.yaml` | Compose 構成、本番・ローカル運用手順、複数インスタンス併存、構文チェック、トラブルシューティング |
+| [deployment.md](./deployment.md) | `compose.yaml.example` | Compose 構成、本番・ローカル運用手順、複数インスタンス併存、構文チェック、トラブルシューティング |
 | [security.md](./security.md) | 全体セキュリティ | 信頼境界、DooD / `docker.sock` のリスクと制御、OAuth/PKCE/CSRF 防御、公開前チェックリスト |
 
 ## 全体アーキテクチャ
@@ -42,7 +42,7 @@ flowchart LR
 
 | パス | 役割 |
 | --- | --- |
-| `compose.yaml` | Docker Compose 定義（`manager` サービス・ネットワーク `gemini-mcp-net`） |
+| `compose.yaml.example` | Docker Compose 定義のひな形（`compose.yaml` にコピーして使用。実体 `compose.yaml` は `.gitignore` 済み） |
 | `manager.env.example` | `manager.env` のひな形（実体 `manager.env` は `.gitignore` 済み） |
 | `manager/` | manager サービス本体（`Dockerfile`, `package.json`, `src/*.mjs`） |
 | `worker/` | 子コンテナイメージ定義（`Dockerfile`, `.dockerignore`, `start.sh`）とアプリひな形（`template/`） |

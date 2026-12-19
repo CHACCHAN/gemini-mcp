@@ -6,12 +6,15 @@ data/mounts/*
 data/runs/*
 !data/runs/.gitkeep
 
-# Local environment & secret files
+# Local environment, compose & secret files
 manager.env
 manager.env.*
 !manager.env.example
 .env
 .env.*
+*.yaml
+*.yml
+!compose.yaml.example
 
 # Dependencies, logs, and OS/editor noise
 node_modules/

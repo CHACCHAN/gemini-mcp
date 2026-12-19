@@ -59,6 +59,17 @@ if (publishMode.includes('tailscale') && routingMode === 'subdomain') {
   console.warn('[config] PUBLISH_MODE に tailscale が含まれていますが ROUTING_MODE=subdomain です。Tailscale (*.ts.net) ではワイルドカード DNS が使えないため ROUTING_MODE=path の指定を推奨します');
 }
 
+function normalizePublicHostname(raw) {
+  let host = String(raw || '')
+    .trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase();
+  if (host.startsWith('*.')) {
+    const stripped = host.replace(/^(?:\*\.)+/, '');
+    console.warn(`[config] PUBLIC_HOSTNAME=${JSON.stringify(raw)} に先頭の "*." が含まれています。"*." は Cloudflare ダッシュボード側の Public Hostname に設定し、PUBLIC_HOSTNAME にはベースドメインのみを指定してください（"${stripped}" として続行します）`);
+    host = stripped;
+  }
+  return host;
+}
+
 const WORKER_PREFIX_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,40}$/;
 const RESOURCE_LIMIT_RE = /^[0-9][0-9a-zA-Z.]*$/;
 const HOSTNAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/;
@@ -75,8 +86,7 @@ export const config = {
   proxyPort: positiveInt('PROXY_PORT', 8080, { min: 1, max: 65535 }),
   publishMode,
   routingMode,
-  publicHostname: String(process.env.PUBLIC_HOSTNAME || '')
-    .trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase(),
+  publicHostname: normalizePublicHostname(process.env.PUBLIC_HOSTNAME),
   cloudflareToken: String(process.env.CLOUDFLARE_TUNNEL_TOKEN || '').trim(),
   tailscaleAuthKey: String(process.env.TAILSCALE_AUTH_KEY || '').trim(),
   tailscaleFunnel: process.env.TAILSCALE_FUNNEL === 'true',

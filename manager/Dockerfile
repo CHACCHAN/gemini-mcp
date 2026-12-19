@@ -19,9 +19,10 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /var/run/tailscale
 
-# Node.js（manager は依存なしのため node バイナリのみ）/ Docker CLI / cloudflared / Tailscale
+# Node.js（manager は依存なしのため node バイナリのみ）/ Docker CLI (+ Buildx) / cloudflared / Tailscale
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker_cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 COPY --from=cloudflared /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 COPY --from=tailscale /usr/local/bin/tailscale /usr/local/bin/tailscale
 COPY --from=tailscale /usr/local/bin/tailscaled /usr/local/bin/tailscaled

@@ -41,7 +41,9 @@ ENV NODE_PATH=/opt/worker/node_modules \
     npm_config_cache=/tmp/.npm
 
 # start.sh の変更が npm install キャッシュを無効化しないよう後に配置する
-COPY --chmod=755 start.sh /opt/worker/start.sh
+# （レガシービルダーでもビルドできるよう --chmod ではなく RUN chmod を使用）
+COPY start.sh /opt/worker/start.sh
+RUN chmod 755 /opt/worker/start.sh
 
 # 非 root ユーザーで実行（manager はホスト所有者に合わせた --user を渡す）
 USER worker

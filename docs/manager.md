@@ -10,7 +10,7 @@
 
 | ファイル | 責務と主要ロジック |
 | --- | --- |
-| `manager/Dockerfile` | 本番 manager 用イメージ。`debian:13-slim` に `ca-certificates`・`iptables` を導入し、マルチステージで `node` バイナリ（依存なしのため `/usr/local/bin/node` のみ）、`docker` CLI、`cloudflared`、`tailscale` / `tailscaled` をコピー。`docker.sock` 操作のため root で `node manager/src/index.mjs` を起動（`ARG` でベース・ツールイメージタグを差し替え可能）。 |
+| `manager/Dockerfile` | 本番 manager 用イメージ。`debian:13-slim` に `ca-certificates`・`iptables` を導入し、マルチステージで `node` バイナリ（依存なしのため `/usr/local/bin/node` のみ）、`docker` CLI（+ `buildx` プラグイン）、`cloudflared`、`tailscale` / `tailscaled` をコピー。`docker.sock` 操作のため root で `node manager/src/index.mjs` を起動（`ARG` でベース・ツールイメージタグを差し替え可能）。 |
 | `manager/package.json` | ESM（`"type": "module"`）、`engines.node >= 22`、ランタイム依存ゼロ（`MIT` ライセンス）。`start`（`node src/index.mjs`）と全ファイル構文検証用 `check` スクリプトを定義。 |
 | `manager/src/index.mjs` | エントリポイント。ディレクトリ初期化、プロキシ起動、`reconcile` ループ（定期スキャン + `fs.watch` デバウンス）、ログストリーム管理、トンネル起動、`SIGINT`/`SIGTERM`/`uncaughtException` 時のグレースフルシャットダウンを担当。 |
 | `manager/src/config.mjs` | 環境変数の読み込み・型/範囲バリデーション、ディレクトリパス解決（`data/{mounts,mcps,runs}`・`worker/`・`worker/template/`）、プロジェクト名検証（`isValidProjectName`）、公開 URL 生成（`publicBaseFor`）。 |
@@ -23,7 +23,7 @@
 
 ## 環境変数リファレンス
 
-設定値は主にルート直下の `manager.env`（`manager.env.example` をコピー）または `compose.yaml` から渡します。不正な値が指定された場合は警告ログを出力し、安全な既定値へフォールバックします。
+設定値は主にルート直下の `manager.env`（`manager.env.example` をコピー）または `compose.yaml`（`compose.yaml.example` をコピー）から渡します。不正な値が指定された場合は警告ログを出力し、安全な既定値へフォールバックします。
 
 | 環境変数 | デフォルト値 | 制約・バリデーション | 用途 |
 | --- | --- | --- | --- |

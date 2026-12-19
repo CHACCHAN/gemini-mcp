@@ -1,14 +1,14 @@
 # デプロイ・Docker Compose ガイド
 
-ルート直下の `compose.yaml` を使った本番運用・ローカル動作確認・複数インスタンス併存・更新およびトラブルシューティングをまとめます。
+ルート直下の `compose.yaml`（`compose.yaml.example` をコピーして作成・`.gitignore` 済み）を使った本番運用・ローカル動作確認・複数インスタンス併存・更新およびトラブルシューティングをまとめます。
 
 ## `compose.yaml` の構成
 
-`compose.yaml` は `manager` サービスを単一構成で定義しています。
+`compose.yaml.example` を `compose.yaml` にコピーして使用します（`*.yaml` / `*.yml` は `.gitignore` 済み、ひな形 `compose.yaml.example` のみ Git 管理対象）。`manager` サービスを単一構成で定義しています。
 
 | 項目 | 設定値 | 意図・補足 |
 | --- | --- | --- |
-| `build` | `context: .`, `dockerfile: manager/Dockerfile` | `debian:13-slim` に `ca-certificates`・`iptables` と `node` バイナリ（`/usr/local/bin/node` のみ）・`docker` CLI・`cloudflared`・`tailscale`/`tailscaled` を同梱 |
+| `build` | `context: .`, `dockerfile: manager/Dockerfile` | `debian:13-slim` に `ca-certificates`・`iptables` と `node` バイナリ（`/usr/local/bin/node` のみ）・`docker` CLI（+ `buildx`）・`cloudflared`・`tailscale`/`tailscaled` を同梱 |
 | `container_name` | `gemini-mcp-manager` | manager コンテナ名 |
 | `init` | `true` | PID 1 でゾンビプロセス回収（`docker`・`cloudflared`・`tailscaled` 子プロセス対応） |
 | `restart` | `unless-stopped` | 異常終了・ホスト再起動時に自動復帰 |
@@ -26,8 +26,9 @@
 ### 1. 本番運用（Cloudflare Tunnel / Tailscale）
 
 ```sh
-# 1. 設定ファイルを作成して編集（PUBLISH_MODE / PUBLIC_HOSTNAME / トークン等）
+# 1. 設定ファイルと Compose ファイルを作成して編集
 cp manager.env.example manager.env
+cp compose.yaml.example compose.yaml
 
 # 2. compose.yaml の volumes に対象プロジェクトを追記
 #    - /host/path/to/my-project:/gemini-mcp/data/mounts/my-project
@@ -87,6 +88,7 @@ docker compose exec manager sh -c 'for f in manager/src/*.mjs; do node --check "
 
 # worker 側スクリプトと Compose 定義の検証
 bash -n worker/start.sh
+docker compose -f compose.yaml.example config -q
 docker compose -f compose.yaml config -q
 ```
 
