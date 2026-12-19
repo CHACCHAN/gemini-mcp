@@ -86,7 +86,7 @@ docker compose up -d --build
 
 1. `data/runs/<PJ>/setting.json` を自動生成（OAuth パスワード・`dockerSocket` 既定値を含む）
 2. `data/mcps/<PJ>/` を `worker/template/` から生成
-3. 既定の依存関係と開発 CLI（`docker`, `docker compose`, `git`, `curl`, `jq`, `rg`, `openssh-client` 等）を含む worker イメージをビルド（定義変更時は自動再ビルド）し、非 root（`--user`）で子コンテナ `gemini-mcp-worker-<PJ>` を起動
+3. 既定の依存関係と開発 CLI（`docker`, `docker compose`, `devcontainer`, `git`〔`safe.directory='*'` 設定済み〕, `python3`, `curl`, `jq`, `yq`, `rg`, `openssh-client` 等）を含む worker イメージをビルド（定義変更時は自動再ビルド）し、非 root（`--user`）で子コンテナ `gemini-mcp-worker-<PJ>` を起動
 4. `data/runs/<PJ>/connect.yaml`（Gemini 登録情報）とログファイルを出力
 
 ### 4. Gemini に登録する

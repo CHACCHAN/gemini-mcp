@@ -33,6 +33,7 @@ worker/
 | --- | --- | --- |
 | `NODE_IMAGE` | `node:22-bookworm-slim` | `/usr/local`（Node.js 22 / npm）をコピー |
 | `DOCKER_CLI_IMAGE` | `docker:cli` | `/usr/local/bin/docker` および `/usr/local/libexec/docker/cli-plugins/docker-compose` をコピー |
+| `YQ_IMAGE` | `mikefarah/yq:4` | `/usr/bin/yq` を `/usr/local/bin/yq` にコピー |
 | `BASE_IMAGE` | `debian:13-slim` | 最終実行ステージ |
 
 ### 同梱 CLI パッケージ
@@ -40,20 +41,25 @@ worker/
 最終ステージでは `--no-install-recommends` で以下をインストールし、`/var/lib/apt/lists/*` を削除しています。
 
 - `ca-certificates`（HTTPS / TLS 検証）
-- `curl`, `jq`, `ripgrep`, `less`, `unzip`, `procps`
+- `python3`
+- `curl`, `jq`, `ripgrep` (`rg`), `less`, `unzip`, `procps`
 - `git`, `openssh-client`
-- Docker CLI (`docker`, `docker compose` プラグイン — `docker:cli` ステージからコピー）
+- `yq`（Go 製 `mikefarah/yq:4` — `yq` ステージから `/usr/local/bin/yq` にコピー）
+- Docker CLI (`docker`, `docker compose` プラグイン — `docker:cli` ステージからコピー)
+- DevContainer CLI (`devcontainer` — `@devcontainers/cli` を `/usr/local/bin/devcontainer` にグローバルインストール)
+
+また、ビルド時に `git config --system --add safe.directory '*'` を実行して `/etc/gitconfig` に書き込んでいるため、既定の `worker`（UID `1000`）だけでなく任意の `--user <hostUid>`（`HOME=/tmp/worker-home`）で実行された場合でも、`/workspace` やサブモジュール・worktree で `dubious ownership` エラーになりません。
 
 ### 非 root ユーザーと権限設計
 
 - UID `1000` / GID `1000`・ホーム `/home/worker`・シェル `/bin/bash` の非 root ユーザー `worker` を作成し、`USER worker` で実行します。
 - 実際のコンテナ起動時は manager が `--user <uid>:<gid>`（ホスト側 UID/GID または既定 `1000:1000`、UID `0` は拒否）および `dockerSocket: true` 時の `--group-add <docker.sock の GID>` を付与します。
-- `/opt/worker` 配下は `chmod -R a+rX /opt/worker` で全非 root ユーザーから読み取り・実行可能にしています。
+- `/opt/worker` 配下は `chmod -R a+rX /opt/worker`、`/usr/local` 配下のグローバルツールも含めて全非 root ユーザーから読み取り・実行可能にしています。
 
 ### 依存関係の事前インストールと環境変数
 
 - `worker/template/package.json` を `/opt/worker/package.json` にコピーし、`npm install --omit=dev --no-audit --no-fund && npm cache clean --force` で `/opt/worker/node_modules` に事前インストールします。
-- `COPY --chmod=755 start.sh /opt/worker/start.sh` を `npm install` レイヤーの後に配置することで、`start.sh` 修正時に npm キャッシュが無効化されないようにしています。
+- `COPY start.sh /opt/worker/start.sh` + `RUN chmod 755 /opt/worker/start.sh`（レガシー Docker ビルダー互換）を `npm install` レイヤーの後に配置することで、`start.sh` 修正時に npm キャッシュが無効化されないようにしています。
 - イメージ既定の環境変数:
   - `NODE_PATH=/opt/worker/node_modules`
   - `GDM_PREINSTALLED_NODE_MODULES=/opt/worker/node_modules`
